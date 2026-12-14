@@ -1274,9 +1274,9 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
     val bend = 13f
     val radians = bend * (PI / 180).toFloat()
     val headLength = unit * 0.118f
-    val socket = polar(tip, -unit * 0.158f, radians)
-    val tangent = polar(socket, -unit * 0.047f, radians)
-    val shaftWidth = unit * 0.040f
+    val socket = polar(tip, -unit * 0.300f, radians)
+    val tangent = polar(socket, -unit * 0.090f, radians)
+    val shaftWidth = unit * 0.068f
     val shaftAt = pivot.y - unit * 0.045f
 
     // Rear counterweight stub in brushed silver (smooth cylindrical gradient, zero outline borders).
@@ -1305,8 +1305,8 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
     )
 
     // Machined brushed-silver cylindrical counterweight (no outer white box outline).
-    val cwWidth = unit * 0.105f
-    val cwHeight = unit * 0.074f
+    val cwWidth = unit * 0.120f
+    val cwHeight = unit * 0.104f
     val cwPos = Offset(pivot.x - unit * 0.168f, shaftAt - cwHeight * 0.5f)
     val cwCorner = CornerRadius(unit * 0.012f)
     drawRoundRect(
@@ -1373,8 +1373,8 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
         if (tubeBottom > tubeTop) {
             drawPath(
                 tube,
-                Color.White.copy(alpha = 0.34f),
-                style = Stroke(shaftWidth * 0.22f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                Color.White.copy(alpha = 0.55f),
+                style = Stroke(shaftWidth * 0.16f, cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         }
     }
@@ -1402,7 +1402,7 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
         drawCircle(Color(0xFFC0C7CE), unit * 0.0038f, pivot + Offset(unit * 0.021f, -unit * 0.010f))
     }
 
-    rotate(bend, tip) {
+    rotate(bend, tip) { scale(2.0f, 2.0f, tip) {
         // Brushed-silver locking collar joining the silver arm tube to the matte-black headshell.
         val collarAt = tip - Offset(unit * 0.170f, unit * 0.019f)
         val collarSize = Size(unit * 0.048f, unit * 0.038f)
@@ -1477,8 +1477,8 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
         if (shadow == null) {
             drawCircle(
                 Brush.radialGradient(
-                    0f to Color(0xFFFFE2B0).copy(alpha = 0.95f),
-                    0.35f to Color(0xFFFFB45A).copy(alpha = 0.45f),
+                    0f to Color(0xFFFFE2B0).copy(alpha = 1f),
+                    0.35f to Color(0xFFFFB45A).copy(alpha = 0.70f),
                     1f to Color.Transparent,
                     center = tip, radius = unit * 0.075f,
                 ),
@@ -1525,5 +1525,5 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
                 )
             }
         }
-    }
+    } }
 }
