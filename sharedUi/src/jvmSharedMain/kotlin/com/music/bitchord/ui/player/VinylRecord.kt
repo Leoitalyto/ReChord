@@ -406,12 +406,12 @@ internal fun VinylDisc(
                 center = baseShadowAt, radius = baseOuter,
             )
             // Thin, crisp coloured rim hugging the disc edge (not a wide halo).
-            val rimGlowRadius = (g.radius * 1.07f).coerceAtLeast(1f)
+            val rimGlowRadius = (g.radius * 1.12f).coerceAtLeast(1f)
             val rimColor = vividRimColor(palette, accentForRim)
             val rimGlow = Brush.radialGradient(
-                0.925f to Color.Transparent,
-                0.940f to rimColor.copy(alpha = 0.60f),
-                0.968f to rimColor.copy(alpha = 0.16f),
+                0.875f to Color.Transparent,
+                0.895f to rimColor.copy(alpha = 0.85f),
+                0.935f to rimColor.copy(alpha = 0.30f),
                 1f to Color.Transparent,
                 center = g.center, radius = rimGlowRadius,
             )
@@ -421,7 +421,6 @@ internal fun VinylDisc(
                 if (elev <= 0.001f) {
                     drawCircle(restShadow, baseOuter, baseShadowAt)
                     drawCircle(rimGlow, rimGlowRadius, g.center)
-                    drawCircle(Color.White.copy(alpha = 0.16f), g.radius * 0.996f, g.center, style = Stroke(1.2f))
                 } else {
                     val shiftX = g.radius * 0.042f * elev
                     val shiftY = g.radius * 0.075f * elev
@@ -1277,7 +1276,7 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
     val headLength = unit * 0.118f
     val socket = polar(tip, -unit * 0.158f, radians)
     val tangent = polar(socket, -unit * 0.047f, radians)
-    val shaftWidth = unit * 0.030f
+    val shaftWidth = unit * 0.040f
     val shaftAt = pivot.y - unit * 0.045f
 
     // Rear counterweight stub in brushed silver (smooth cylindrical gradient, zero outline borders).
@@ -1286,10 +1285,13 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
         Brush.linearGradient(listOf(shadow, shadow))
     } else {
         Brush.verticalGradient(
-            0f to Color(0xFF868C96),
-            0.28f to Color(0xFFCCD0D4),
-            0.55f to Color(0xFFA4ABB3),
-            1f to Color(0xFF5A616A),
+            0f to Color(0xFF3A3F47),
+            0.12f to Color(0xFFB8BEC6),
+            0.30f to Color(0xFFFFFFFF),
+            0.46f to Color(0xFFD6DAE0),
+            0.70f to Color(0xFF7C838E),
+            0.90f to Color(0xFF2E333A),
+            1f to Color(0xFF1A1D22),
             startY = shaftAt - shaftWidth * 0.45f,
             endY = shaftAt + shaftWidth * 0.45f,
         )
@@ -1355,11 +1357,13 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
         val tubeTop = minOf(shaftAt, socket.y) - shaftWidth * 0.55f
         val tubeBottom = maxOf(shaftAt, socket.y) + shaftWidth * 0.55f
         val silverTubeBrush = Brush.verticalGradient(
-            0f to Color(0xFF828893),
-            0.26f to Color(0xFFD0D3D6),
-            0.52f to Color(0xFFAAB0BA),
-            0.84f to Color(0xFF676E7A),
-            1f to Color(0xFF828893),
+            0f to Color(0xFF3A3F47),
+            0.12f to Color(0xFFB8BEC6),
+            0.30f to Color(0xFFFFFFFF),
+            0.46f to Color(0xFFD6DAE0),
+            0.70f to Color(0xFF7C838E),
+            0.90f to Color(0xFF2E333A),
+            1f to Color(0xFF1A1D22),
             startY = shaftAt - shaftWidth * 0.5f,
             endY = shaftAt + shaftWidth * 0.5f,
             tileMode = TileMode.Clamp,
@@ -1471,7 +1475,16 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
             unit * 0.0046f, StrokeCap.Round,
         )
         if (shadow == null) {
-            drawCircle(Color(0xFFD2D4D6), unit * 0.0036f, tip)
+            drawCircle(
+                Brush.radialGradient(
+                    0f to Color(0xFFFFE2B0).copy(alpha = 0.95f),
+                    0.35f to Color(0xFFFFB45A).copy(alpha = 0.45f),
+                    1f to Color.Transparent,
+                    center = tip, radius = unit * 0.075f,
+                ),
+                unit * 0.075f, tip,
+            )
+            drawCircle(Color(0xFFFFF3DC), unit * 0.0042f, tip)
         }
         // Matte-black cartridge body beneath the headshell.
         drawRoundRect(
@@ -1492,6 +1505,12 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
                     startY = left.y,
                     endY = left.y + height,
                 ),
+            )
+            drawLine(
+                Color.White.copy(alpha = 0.28f),
+                Offset(left.x + unit * 0.014f, left.y + unit * 0.002f),
+                Offset(nose.x - unit * 0.016f, left.y + unit * 0.002f),
+                unit * 0.0035f, StrokeCap.Round,
             )
             // Subtle machined silver cartridge mounting screws recessed on top of the black headshell.
             for (hole in listOf(0.16f, 0.43f, 0.70f)) {
