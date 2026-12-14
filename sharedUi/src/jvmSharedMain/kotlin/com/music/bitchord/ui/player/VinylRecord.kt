@@ -349,6 +349,7 @@ internal fun VinylDisc(
     val darkTint = colors.darkTint
     val accentColor = colors.accent
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val accentForRim = LocalPlayerAccent.current
     // Lock the pattern seed per track so async metadata backfills never regenerate the wax pattern.
     val stableSeed = remember(trackKey) { albumKey }
 
@@ -405,10 +406,11 @@ internal fun VinylDisc(
             )
             // Thin, crisp coloured rim hugging the disc edge (not a wide halo).
             val rimGlowRadius = (g.radius * 1.12f).coerceAtLeast(1f)
+            val rimColor = vividRimColor(palette, accentForRim)
             val rimGlow = Brush.radialGradient(
                 0.875f to Color.Transparent,
-                0.895f to palette.copy(alpha = 0.80f),
-                0.935f to palette.copy(alpha = 0.26f),
+                0.895f to rimColor.copy(alpha = 0.85f),
+                0.935f to rimColor.copy(alpha = 0.30f),
                 1f to Color.Transparent,
                 center = g.center, radius = rimGlowRadius,
             )
@@ -591,6 +593,32 @@ internal fun VinylDisc(
             }
         })
     }
+}
+
+/**
+ * Colour of the thin rim glow: the cover's own colour, pushed to a vivid, bright
+ * version so it reads on the dark platter. Falls back to the player accent when the
+ * cover colour is not known (yet) or is black/white/grey.
+ */
+private fun vividRimColor(cover: Color, fallback: Color): Color {
+    val base = if (cover == Color.Unspecified) fallback else cover
+    val mean = (base.red + base.green + base.blue) / 3f
+    var r = (mean + (base.red - mean) * 1.9f).coerceIn(0f, 1f)
+    var g = (mean + (base.green - mean) * 1.9f).coerceIn(0f, 1f)
+    var b = (mean + (base.blue - mean) * 1.9f).coerceIn(0f, 1f)
+    val peak = maxOf(r, g, b)
+    val spread = peak - minOf(r, g, b)
+    if (peak < 0.02f || spread < 0.06f) {
+        // Grey/black/white cover colour: use the player accent instead.
+        return if (fallback == Color.Unspecified) Color(0xFF8B5CF6) else fallback
+    }
+    if (peak < 0.88f) {
+        val k = 0.88f / peak
+        r = (r * k).coerceIn(0f, 1f)
+        g = (g * k).coerceIn(0f, 1f)
+        b = (b * k).coerceIn(0f, 1f)
+    }
+    return Color(r, g, b)
 }
 
 private data class VinylColors(val base: Color, val tint: Color, val darkTint: Color, val accent: Color)
@@ -1236,14 +1264,14 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
     val tip = pivot + Offset(length, 0f)
     val bend = 13f
     val radians = bend * (PI / 180).toFloat()
-    val headLength = unit * 0.096f
-    val socket = polar(tip, -unit * 0.128f, radians)
+    val headLength = unit * 0.118f
+    val socket = polar(tip, -unit * 0.158f, radians)
     val tangent = polar(socket, -unit * 0.047f, radians)
-    val shaftWidth = unit * 0.020f
+    val shaftWidth = unit * 0.030f
     val shaftAt = pivot.y - unit * 0.045f
 
     // Rear counterweight stub in brushed silver (smooth cylindrical gradient, zero outline borders).
-    val stubEnd = pivot.x - unit * 0.125f
+    val stubEnd = pivot.x - unit * 0.175f
     val stubBrush = if (shadow != null) {
         Brush.linearGradient(listOf(shadow, shadow))
     } else {
@@ -1265,9 +1293,9 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
     )
 
     // Machined brushed-silver cylindrical counterweight (no outer white box outline).
-    val cwWidth = unit * 0.068f
-    val cwHeight = unit * 0.052f
-    val cwPos = Offset(pivot.x - unit * 0.118f, shaftAt - cwHeight * 0.5f)
+    val cwWidth = unit * 0.105f
+    val cwHeight = unit * 0.074f
+    val cwPos = Offset(pivot.x - unit * 0.168f, shaftAt - cwHeight * 0.5f)
     val cwCorner = CornerRadius(unit * 0.012f)
     drawRoundRect(
         shadow?.let { Brush.linearGradient(listOf(it, it)) } ?: Brush.verticalGradient(
@@ -1362,8 +1390,8 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
 
     rotate(bend, tip) {
         // Brushed-silver locking collar joining the silver arm tube to the matte-black headshell.
-        val collarAt = tip - Offset(unit * 0.138f, unit * 0.015f)
-        val collarSize = Size(unit * 0.040f, unit * 0.030f)
+        val collarAt = tip - Offset(unit * 0.170f, unit * 0.019f)
+        val collarSize = Size(unit * 0.048f, unit * 0.038f)
         drawRoundRect(
             shadow?.let { Brush.linearGradient(listOf(it, it)) } ?: Brush.verticalGradient(
                 0f to Color(0xFF6F747C),
@@ -1386,8 +1414,8 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
             }
         }
 
-        val left = tip - Offset(unit * 0.109f, unit * 0.024f)
-        val height = unit * 0.048f
+        val left = tip - Offset(unit * 0.131f, unit * 0.031f)
+        val height = unit * 0.066f
         val nose = left + Offset(headLength, height * 0.14f)
 
         // Sleek curved metallic finger lift (clean gradient, zero dark outline border).
@@ -1437,8 +1465,8 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
         }
         // Matte-black cartridge body beneath the headshell.
         drawRoundRect(
-            shadow ?: Color(0xFF080A0C), tip - Offset(unit * 0.075f, unit * 0.014f),
-            Size(unit * 0.064f, unit * 0.033f), CornerRadius(unit * 0.005f),
+            shadow ?: Color(0xFF080A0C), tip - Offset(unit * 0.090f, unit * 0.018f),
+            Size(unit * 0.078f, unit * 0.042f), CornerRadius(unit * 0.006f),
         )
         // Satin matte-black headshell with soft overhead light sheen and ZERO perimeter stroke border.
         if (shadow != null) {
@@ -1456,10 +1484,16 @@ private fun DrawScope.drawArm(pivot: Offset, length: Float, unit: Float, shadow:
                 ),
             )
             // Subtle machined silver cartridge mounting screws recessed on top of the black headshell.
-            for (row in listOf(0.32f, 0.64f)) {
-                val fastener = left + Offset(headLength * 0.44f, height * row)
-                drawCircle(Color(0xFF656A71), unit * 0.0038f, fastener)
-                drawCircle(Color(0xFF16181E), unit * 0.0018f, fastener)
+            for (hole in listOf(0.16f, 0.43f, 0.70f)) {
+                val holeAt = left + Offset(headLength * hole, height * 0.30f)
+                drawRoundRect(
+                    Color(0xFF4A4F57), holeAt, Size(headLength * 0.17f, height * 0.40f),
+                    CornerRadius(height * 0.20f),
+                )
+                drawRoundRect(
+                    Color(0xFF050607), holeAt + Offset(headLength * 0.012f, height * 0.05f),
+                    Size(headLength * 0.146f, height * 0.32f), CornerRadius(height * 0.16f),
+                )
             }
         }
     }
