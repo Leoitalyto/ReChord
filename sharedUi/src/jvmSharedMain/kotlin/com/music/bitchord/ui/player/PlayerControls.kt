@@ -413,6 +413,7 @@ internal fun SleeveNerdStats(
     modifier: Modifier = Modifier,
     reserveSpace: Boolean = false,
     bestPart: @Composable () -> Unit = {},
+    pill: Boolean = false,
 ) {
     val showNerdStats by PlayerSettings.showNerdStats.collectAsStateWithLifecycle()
     Column(
@@ -438,7 +439,14 @@ internal fun SleeveNerdStats(
             if (stats != null || reserveSpace) {
                 Text(
                     text = stats.orEmpty(),
-                    modifier = if (stats == null) Modifier.clearAndSetSemantics {} else Modifier,
+                    modifier = when {
+                        stats == null -> Modifier.clearAndSetSemantics {}
+                        pill -> Modifier
+                            .background(Color.White.copy(alpha = 0.07f), CircleShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 3.dp)
+                        else -> Modifier
+                    },
                     style = nerdStyle,
                     color = Color.White.copy(alpha = 0.65f),
                     maxLines = 1,
