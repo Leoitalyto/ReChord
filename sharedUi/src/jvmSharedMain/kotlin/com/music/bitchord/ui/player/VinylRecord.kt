@@ -147,7 +147,7 @@ internal class RecordGeometry(
             val vertical = radius - pivot.y
             val maxDistance = (reach + inner - radius * 0.02f).coerceAtLeast(0f)
             val maxHorizontal = sqrt((maxDistance * maxDistance - vertical * vertical).coerceAtLeast(0f))
-            center = Offset(maxOf(size.width * 0.163f, pivot.x - maxHorizontal), radius)
+            center = Offset(maxOf(size.width * 0.27f, pivot.x - maxHorizontal), radius)
         }
     }
 
@@ -403,10 +403,12 @@ internal fun VinylDisc(
                 0.93f to Color.Black.copy(alpha = 0.19f), 1f to Color.Transparent,
                 center = baseShadowAt, radius = baseOuter,
             )
-            val rimGlowRadius = (g.radius * 1.22f).coerceAtLeast(1f)
+            // Thin, crisp coloured rim hugging the disc edge (not a wide halo).
+            val rimGlowRadius = (g.radius * 1.12f).coerceAtLeast(1f)
             val rimGlow = Brush.radialGradient(
-                0.80f to Color.Transparent,
-                0.86f to palette.copy(alpha = 0.55f),
+                0.875f to Color.Transparent,
+                0.895f to palette.copy(alpha = 0.80f),
+                0.935f to palette.copy(alpha = 0.26f),
                 1f to Color.Transparent,
                 center = g.center, radius = rimGlowRadius,
             )
@@ -542,15 +544,14 @@ internal fun VinylDisc(
                         // Fine concentric label rings and a metal centre spindle.
                         drawCircle(Color.Black.copy(alpha = 0.22f), lr * 0.90f, lc, style = Stroke(1f))
                         drawCircle(Color.White.copy(alpha = 0.10f), lr * 0.86f, lc, style = Stroke(1f))
-                        val spindleRadius = (lr * 0.075f).coerceAtLeast(1f)
-                        drawCircle(Color.Black.copy(alpha = 0.35f), spindleRadius * 1.35f, lc + Offset(spindleRadius * 0.15f, spindleRadius * 0.2f))
+                        val spindleRadius = (lr * 0.048f).coerceAtLeast(1f)
                         drawCircle(
                             Brush.radialGradient(
-                                0f to Color(0xFFF4F6FA),
-                                0.55f to Color(0xFFA9B0BB),
-                                1f to Color(0xFF4A4F58),
+                                0f to Color(0xFFE6E9EE),
+                                0.60f to Color(0xFF8C939E),
+                                1f to Color(0xFF3A3F47),
                                 center = lc - Offset(spindleRadius * 0.3f, spindleRadius * 0.3f),
-                                radius = spindleRadius * 1.4f,
+                                radius = spindleRadius * 1.5f,
                             ),
                             spindleRadius,
                             lc,

@@ -47,6 +47,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -1639,7 +1640,9 @@ private fun PlaybackPillFrame(
                     scaleY = s
                     translationX = extraOffsetX.toPx()
                 }
-                .background(LocalPlayerAccent.current.copy(alpha = 0.13f), CircleShape),
+                .background(Color.Black.copy(alpha = 0.30f), CircleShape)
+                .background(LocalPlayerAccent.current.copy(alpha = 0.10f), CircleShape)
+                .border(1.dp, LocalPlayerAccent.current.copy(alpha = 0.32f), CircleShape),
             contentAlignment = Alignment.Center,
         ) { icon() }
     }
