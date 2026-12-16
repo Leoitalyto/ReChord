@@ -54,6 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,7 +121,15 @@ private fun angleForRadius(target: Float): Float {
     return best
 }
 
-private val START_ANGLE = angleForRadius(0.94f * TT_RADIUS)
+// Where the needle must land when playing starts: the light glint on the disc groove.
+private val TT_GLINT = Offset(428f, 737f)
+// Real lowest point of the arm picture (the needle).
+private val TT_NEEDLE = Offset(607.75f, 727f)
+private val START_ANGLE = Math.toDegrees(
+    kotlin.math.atan2((TT_PIVOT.x - TT_GLINT.x).toDouble(), (TT_GLINT.y - TT_PIVOT.y).toDouble()),
+).toFloat()
+// The arm is a little too short to reach the glint by turning alone: slide it along itself.
+private val START_SHIFT = TT_GLINT - rotatePoint(TT_NEEDLE, TT_PIVOT, START_ANGLE)
 private val END_ANGLE = angleForRadius(0.56f * TT_RADIUS)
 
 private fun fmtTime(ms: Long): String {
@@ -173,6 +183,9 @@ internal fun GiradischiNowPlaying(
                 rpm = prefs.rpm,
                 showArm = prefs.showArm,
                 calm = calm,
+                canSeek = canSeek && !preview,
+                onScrub = onScrub,
+                onScrubFinished = onScrubFinished,
                 modifier = m.then(hold),
             )
         } else {
@@ -309,6 +322,9 @@ private fun Turntable(
     rpm: Int,
     showArm: Boolean,
     calm: Boolean,
+    canSeek: Boolean,
+    onScrub: (Float) -> Unit,
+    onScrubFinished: () -> Unit,
     modifier: Modifier,
 ) {
     var spin by remember { mutableFloatStateOf(0f) }
@@ -385,6 +401,9 @@ private fun Turntable(
                         val p = progress().coerceIn(0f, 1f)
                         val play = START_ANGLE + (END_ANGLE - START_ANGLE) * p
                         rotationZ = play * engaged.value
+                        val k = (1f - p) * engaged.value
+                        translationX = START_SHIFT.x * s * density * k
+                        translationY = START_SHIFT.y * s * density * k
                         transformOrigin = TransformOrigin(
                             (TT_PIVOT.x - TT_ARM_X) / TT_ARM_W,
                             (TT_PIVOT.y - TT_ARM_Y) / TT_ARM_H,
@@ -392,6 +411,28 @@ private fun Turntable(
                     },
                 contentScale = ContentScale.FillBounds,
             )
+            if (canSeek) {
+                val seekNow by rememberUpdatedState(onScrub)
+                val doneNow by rememberUpdatedState(onScrubFinished)
+                Box(
+                    Modifier.fillMaxSize().pointerInput(Unit) {
+                        var active = false
+                        detectDragGestures(
+                            onDragStart = { active = it.x > size.width * 0.55f },
+                            onDragEnd = { if (active) doneNow(); active = false },
+                            onDragCancel = { if (active) doneNow(); active = false },
+                        ) { change, _ ->
+                            if (!active) return@detectDragGestures
+                            change.consume()
+                            val u = size.width / TT_W
+                            val dx = TT_PIVOT.x * u - change.position.x
+                            val dy = change.position.y - TT_PIVOT.y * u
+                            val deg = Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dy.toDouble())).toFloat()
+                            seekNow(((deg - START_ANGLE) / (END_ANGLE - START_ANGLE)).coerceIn(0f, 1f))
+                        }
+                    },
+                )
+            }
         }
     }
 }
