@@ -137,7 +137,6 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val lyricsStyle get() = AppSettings.lyricsStyle
         override val vinylAppearance get() = AppSettings.vinylAppearance
         override val giradischiPrefs get() = AppSettings.giradischiPrefs
-        override fun openEqualizer() { PlayerShortcuts.openEqualizer?.invoke() }
         override val posterVisualizer get() = AppSettings.posterVisualizer
         override val posterInteractiveLyrics get() = AppSettings.posterInteractiveLyrics
         override val vinylLandscapeFullDisc get() = AppSettings.vinylLandscapeFullDisc
@@ -317,6 +316,8 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
             LyricsTranslation.RomanizationResult.AlreadyRomanized -> LyricsRomanizationResult.AlreadyRomanized
             LyricsTranslation.RomanizationResult.Unavailable -> LyricsRomanizationResult.Unavailable
         }
+
+    override fun openEqualizer() { PlayerShortcuts.openEqualizer?.invoke() }
 
     override fun showMessage(message: String) {
         main.post { Toast.makeText(app, message, Toast.LENGTH_SHORT).show() }
