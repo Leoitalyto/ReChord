@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -380,7 +381,7 @@ private fun Turntable(
             Box(
                 Modifier
                     .offset(dp(TT_LABEL_CENTER.x - r), dp(TT_LABEL_CENTER.y - r))
-                    .size(dp(2 * r))
+                    .requiredSize(dp(2 * r))
                     .clip(CircleShape)
                     .graphicsLayer { rotationZ = spin; alpha = 0.55f },
             ) { LayoutArtwork(artwork, Modifier.fillMaxSize()) }
