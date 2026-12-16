@@ -3223,6 +3223,9 @@ private fun LyricLine.withoutBracketPunctuation(): LyricLine = copy(
 private fun String.stripParens(): String = replace("(", "").replace(")", "").trim()
 
 /** The strip's fixed line box — about what Latin type at 16sp makes of itself. */
+/** Lines the one-line lyric strip may use; the Giradischi skin gives it two. */
+internal val LocalLyricStripMaxLines = androidx.compose.runtime.compositionLocalOf { 1 }
+
 private val STRIP_LINE_HEIGHT = 20.sp
 
 /** The single lyric line above the player controls. */
@@ -3268,7 +3271,7 @@ private fun CurrentLyricLine(
                 text = stringResource(Res.string.open_lyrics),
                 style = stripStyle,
                 color = LocalPlayerAccent.current,
-                maxLines = 1,
+                maxLines = LocalLyricStripMaxLines.current,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
@@ -3357,7 +3360,7 @@ private fun CurrentLyricLine(
                         style = voiceStyle(stripStyle, lineText, alignEnd = false, laneLocked = false),
                         dimAlpha = UNSUNG_ALPHA_STRIP,
                         color = LocalPlayerAccent.current,
-                        maxLines = 1,
+                        maxLines = LocalLyricStripMaxLines.current,
                         overflow = TextOverflow.Ellipsis,
                         rise = lyricsStyle.rises && !reduceAnimation,
                         feather = itemIndex == index || lyricsStyle == LyricsStyle.WAVE,
@@ -3377,7 +3380,7 @@ private fun CurrentLyricLine(
                             alignEnd = false,
                             laneLocked = false,
                         ),
-                        maxLines = 1,
+                        maxLines = LocalLyricStripMaxLines.current,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

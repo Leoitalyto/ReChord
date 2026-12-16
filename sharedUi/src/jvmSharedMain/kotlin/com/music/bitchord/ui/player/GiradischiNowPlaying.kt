@@ -39,6 +39,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -217,13 +218,17 @@ internal fun GiradischiNowPlaying(
                 table(Modifier.fillMaxWidth().fillMaxHeight(0.55f).align(Alignment.TopStart))
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 4.dp)) {
-                if (pane == PlayerPane.Main && !preview) {
-                    Box(Modifier.fillMaxWidth().heightIn(max = 64.dp).padding(horizontal = 24.dp).clipToBounds()) {
-                        key(song.swipeIdentity) { lyrics() }
-                    }
-                }
                 Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp), verticalAlignment = Alignment.Bottom) {
-                    GiradischiInfo(song, Modifier.weight(1f).padding(end = 8.dp, bottom = 6.dp))
+                    Column(Modifier.weight(1f).padding(end = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.Bottom) {
+                        if (pane == PlayerPane.Main && !preview) {
+                            Box(Modifier.fillMaxWidth().height(84.dp).padding(bottom = 6.dp), contentAlignment = Alignment.CenterStart) {
+                                CompositionLocalProvider(LocalLyricStripMaxLines provides 2) {
+                                    key(song.swipeIdentity) { lyrics() }
+                                }
+                            }
+                        }
+                        GiradischiInfo(song, Modifier.fillMaxWidth())
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         buttons(36.dp)
                     }
@@ -243,7 +248,7 @@ internal fun GiradischiNowPlaying(
                 ) {
                     GiradischiInfo(song, Modifier.fillMaxWidth())
                     if (pane == PlayerPane.Main && !preview) {
-                        Box(Modifier.fillMaxWidth().heightIn(max = 90.dp).clipToBounds()) { key(song.swipeIdentity) { lyrics() } }
+                        Box(Modifier.fillMaxWidth().heightIn(max = 90.dp)) { CompositionLocalProvider(LocalLyricStripMaxLines provides 2) { key(song.swipeIdentity) { lyrics() } } }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         buttons(44.dp)
