@@ -1490,6 +1490,7 @@ object AppSettings {
             showArm = prefs.getBoolean(KEY_GIRADISCHI_ARM, true),
             calm = prefs.getBoolean(KEY_GIRADISCHI_CALM, false),
             hideVolume = prefs.getBoolean(KEY_GIRADISCHI_HIDE_VOLUME, false),
+            fullCover = prefs.getBoolean(KEY_GIRADISCHI_FULL_COVER, false),
         )
         hideGiradischiVolumeBar.value = giradischiPrefs.value.hideVolume
         val savedLyricsStyle = prefs.getString(KEY_LYRICS_STYLE, null)
@@ -2465,6 +2466,7 @@ object AppSettings {
             .putBoolean(KEY_GIRADISCHI_ARM, value.showArm)
             .putBoolean(KEY_GIRADISCHI_CALM, value.calm)
             .putBoolean(KEY_GIRADISCHI_HIDE_VOLUME, value.hideVolume)
+            .putBoolean(KEY_GIRADISCHI_FULL_COVER, value.fullCover)
             .apply()
     }
 
@@ -3473,6 +3475,7 @@ object AppSettings {
     private const val KEY_GIRADISCHI_ARM = "giradischi_arm"
     private const val KEY_GIRADISCHI_CALM = "giradischi_calm"
     private const val KEY_GIRADISCHI_HIDE_VOLUME = "giradischi_hide_volume"
+    private const val KEY_GIRADISCHI_FULL_COVER = "giradischi_full_cover"
     private const val KEY_HIDE_POSTER_VOLUME_BAR = "hide_poster_volume_bar"
     private const val KEY_POSTER_VISUALIZER = "poster_visualizer"
     private const val KEY_POSTER_INTERACTIVE_LYRICS = "poster_interactive_lyrics"

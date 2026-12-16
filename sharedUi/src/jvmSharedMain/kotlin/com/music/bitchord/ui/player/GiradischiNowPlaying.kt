@@ -186,6 +186,7 @@ internal fun GiradischiNowPlaying(
                 label = prefs.label,
                 rpm = prefs.rpm,
                 showArm = prefs.showArm,
+                fullCover = prefs.fullCover,
                 calm = calm,
                 canSeek = canSeek && !preview,
                 onScrub = onScrub,
@@ -337,6 +338,7 @@ private fun Turntable(
     label: Int,
     rpm: Int,
     showArm: Boolean,
+    fullCover: Boolean,
     calm: Boolean,
     canSeek: Boolean,
     onScrub: (Float) -> Unit,
@@ -372,6 +374,17 @@ private fun Turntable(
             painterResource(Res.drawable.giradischi_piatto), null,
             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds,
         )
+        // cover spread over the whole disc: see-through, so the grooves still show
+        if (fullCover && label == 0) {
+            val r = TT_RADIUS - 16f
+            Box(
+                Modifier
+                    .offset(dp(TT_LABEL_CENTER.x - r), dp(TT_LABEL_CENTER.y - r))
+                    .size(dp(2 * r))
+                    .clip(CircleShape)
+                    .graphicsLayer { rotationZ = spin; alpha = 0.55f },
+            ) { LayoutArtwork(artwork, Modifier.fillMaxSize()) }
+        }
         // spinning label
         Box(
             Modifier

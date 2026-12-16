@@ -4303,6 +4303,13 @@ fun SettingsChoicePage(
                                 )
                                 SettingsRow(
                                     icon = SfIcons.Album,
+                                    title = "Copertina su tutto il disco",
+                                    subtitle = "Fuori dall'etichetta è trasparente e si vedono i solchi",
+                                    trailing = { IosSwitch(checked = giradischi.fullCover, onCheckedChange = { AppSettings.setGiradischiPrefs(giradischi.copy(fullCover = it)) }) },
+                                    onClick = { AppSettings.setGiradischiPrefs(giradischi.copy(fullCover = !giradischi.fullCover)) },
+                                )
+                                SettingsRow(
+                                    icon = SfIcons.Album,
                                     title = "Velocità del disco",
                                     subtitle = "${giradischi.rpm} giri",
                                     trailing = { Chevron() },

@@ -39,6 +39,8 @@ data class GiradischiPrefs(
     /** Disc stays still and the arm moves at once. */
     val calm: Boolean = false,
     val hideVolume: Boolean = false,
+    /** Cover art spreads over the whole disc, see-through outside the label. */
+    val fullCover: Boolean = false,
 )
 
 enum class VinylColorMode { BLACK, ALBUM, CUSTOM }
