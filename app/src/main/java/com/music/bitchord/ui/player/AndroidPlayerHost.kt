@@ -137,6 +137,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val lyricsStyle get() = AppSettings.lyricsStyle
         override val vinylAppearance get() = AppSettings.vinylAppearance
         override val giradischiPrefs get() = AppSettings.giradischiPrefs
+        override fun openEqualizer() { PlayerShortcuts.openEqualizer?.invoke() }
         override val posterVisualizer get() = AppSettings.posterVisualizer
         override val posterInteractiveLyrics get() = AppSettings.posterInteractiveLyrics
         override val vinylLandscapeFullDisc get() = AppSettings.vinylLandscapeFullDisc
@@ -541,4 +542,9 @@ private class BackdropPlayerFrost(private val backdrop: SnapshotBackdrop) : Play
     override fun release() = backdrop.release()
 
     override fun Modifier.frostPanel(shape: Shape, fill: Color): Modifier = menuBackdropFrost(backdrop, shape, fill)
+}
+
+/** Hooks the main screen fills in so the player can open pages that live outside it. */
+object PlayerShortcuts {
+    @Volatile var openEqualizer: (() -> Unit)? = null
 }

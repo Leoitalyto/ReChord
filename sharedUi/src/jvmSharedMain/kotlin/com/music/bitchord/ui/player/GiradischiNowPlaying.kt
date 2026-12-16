@@ -71,6 +71,7 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.giradischi_braccio
 import com.music.bitchord.sharedui.resources.giradischi_piatto
+import com.music.bitchord.sharedui.resources.giradischi_preamp
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
@@ -205,11 +206,17 @@ internal fun GiradischiNowPlaying(
         RoundBtn(Icons.Rounded.MoreHoriz, size, false, onMenu)
         RoundBtn(
             if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, size, false, onFavorite,
-            tint = if (liked) Viola else Lavanda,
+            tint = if (liked) Color(0xFFFF5A7A) else Lavanda,
         )
         RoundBtn(Icons.Rounded.FastRewind, size, false, onPrevious, enabled = previousEnabled)
         RoundBtn(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, size, true, onPlayPause)
         RoundBtn(Icons.Rounded.FastForward, size, false, onNext, enabled = nextEnabled)
+        if (!preview) {
+            Image(
+                painterResource(Res.drawable.giradischi_preamp), null,
+                modifier = Modifier.size(size).clip(CircleShape).clickable { PlayerPlatform.host.openEqualizer() },
+            )
+        }
     }
 
     Box(modifier.fillMaxSize().background(background)) {

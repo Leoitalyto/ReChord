@@ -903,6 +903,9 @@ private fun BitChordApp(
     // [AppNavigator]. Whatever was opened last is what is on screen, and back
     // (the gesture or the bar's button alike) undoes exactly that.
     val navigator = viewModel.navigator
+    androidx.compose.runtime.SideEffect {
+        com.music.bitchord.ui.player.PlayerShortcuts.openEqualizer = { dismissPlayer(); navigator.push(AppRoute.Equalizer) }
+    }
     var listenTogetherAfterPlayer by remember { mutableStateOf(false) }
     LaunchedEffect(listenTogetherAfterPlayer, showNowPlaying) {
         if (listenTogetherAfterPlayer && !showNowPlaying) {
