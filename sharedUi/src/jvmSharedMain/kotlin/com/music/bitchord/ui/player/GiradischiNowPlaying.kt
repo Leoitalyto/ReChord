@@ -377,12 +377,12 @@ private fun Turntable(
         )
         // cover spread over the whole disc: see-through, so the grooves still show
         if (fullCover && label == 0) {
-            val r = TT_RADIUS - 16f
+            val r = TT_RADIUS - 8f
             Box(
                 Modifier
                     // no incoming limits: a limited parent would shrink or re-centre the circle
                     .wrapContentSize(Alignment.TopStart, unbounded = true)
-                    .offset(dp(TT_LABEL_CENTER.x - r), dp(TT_LABEL_CENTER.y - r))
+                    .offset(dp(TT_CENTER.x - r), dp(TT_CENTER.y - r))
                     .size(dp(2 * r))
                     .clip(CircleShape)
                     .graphicsLayer { rotationZ = spin; alpha = 0.55f },
