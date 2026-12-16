@@ -407,7 +407,6 @@ private fun Turntable(
                     ),
                 )
             }
-            Box(Modifier.align(Alignment.TopCenter).padding(top = dp(TT_LABEL_R * 0.12f)).size(dp(TT_LABEL_R * 0.12f)).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
         }
         Box(
             Modifier
@@ -415,14 +414,33 @@ private fun Turntable(
                 .size(dp(2 * TT_LABEL_R))
                 .border(dp(3f), Color.Black.copy(alpha = 0.8f), CircleShape),
         )
-        // spindle
+        // spindle: polished chrome
         Box(
             Modifier
-                .offset(dp(TT_SPINDLE.x - 9.5f), dp(TT_SPINDLE.y - 9.5f))
-                .size(dp(19f))
+                .offset(dp(TT_SPINDLE.x - 12f), dp(TT_SPINDLE.y - 12f))
+                .size(dp(24f))
                 .clip(CircleShape)
-                .background(Brush.radialGradient(listOf(Color.White, Color(0xFFB9BCC2), Color(0xFF3B3D42)))),
-        )
+                .background(
+                    Brush.sweepGradient(
+                        listOf(
+                            Color(0xFFF7F9FC), Color(0xFF8C9199), Color(0xFF2E3136), Color(0xFFD5D9DF),
+                            Color(0xFF5A5F66), Color(0xFFFFFFFF), Color(0xFF7C818A), Color(0xFF26292D), Color(0xFFF7F9FC),
+                        ),
+                    ),
+                )
+                .border(dp(1.2f), Color(0xFF15171A), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(dp(15f)).clip(CircleShape).background(
+                    Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFB6BBC3), Color(0xFF50555C), Color(0xFFE9ECF0))),
+                ),
+            )
+            Box(
+                Modifier.size(dp(5f)).offset(dp(-3f), dp(-3.5f)).clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(Color.White, Color.Transparent))),
+            )
+        }
         if (showArm) {
             Image(
                 painterResource(Res.drawable.giradischi_braccio), null,
