@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -380,8 +380,10 @@ private fun Turntable(
             val r = TT_RADIUS - 16f
             Box(
                 Modifier
+                    // no incoming limits: a limited parent would shrink or re-centre the circle
+                    .wrapContentSize(Alignment.TopStart, unbounded = true)
                     .offset(dp(TT_LABEL_CENTER.x - r), dp(TT_LABEL_CENTER.y - r))
-                    .requiredSize(dp(2 * r))
+                    .size(dp(2 * r))
                     .clip(CircleShape)
                     .graphicsLayer { rotationZ = spin; alpha = 0.55f },
             ) { LayoutArtwork(artwork, Modifier.fillMaxSize()) }
