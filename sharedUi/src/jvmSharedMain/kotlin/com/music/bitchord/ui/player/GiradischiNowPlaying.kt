@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -39,6 +40,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -159,6 +161,7 @@ internal fun GiradischiNowPlaying(
     pane: PlayerPane,
     lyricsPane: @Composable (Boolean) -> Unit,
     queuePane: @Composable (Boolean) -> Unit,
+    lyrics: @Composable () -> Unit,
     volume: (@Composable () -> Unit)?,
     quality: @Composable () -> Unit,
     actions: @Composable (compactToFit: Boolean) -> Unit,
@@ -214,6 +217,11 @@ internal fun GiradischiNowPlaying(
                 table(Modifier.fillMaxWidth().fillMaxHeight(0.55f).align(Alignment.TopStart))
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 4.dp)) {
+                if (pane == PlayerPane.Main && !preview) {
+                    Box(Modifier.fillMaxWidth().heightIn(max = 64.dp).padding(horizontal = 24.dp).clipToBounds()) {
+                        key(song.swipeIdentity) { lyrics() }
+                    }
+                }
                 Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp), verticalAlignment = Alignment.Bottom) {
                     GiradischiInfo(song, Modifier.weight(1f).padding(end = 8.dp, bottom = 6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -234,6 +242,9 @@ internal fun GiradischiNowPlaying(
                     verticalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     GiradischiInfo(song, Modifier.fillMaxWidth())
+                    if (pane == PlayerPane.Main && !preview) {
+                        Box(Modifier.fillMaxWidth().heightIn(max = 90.dp).clipToBounds()) { key(song.swipeIdentity) { lyrics() } }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         buttons(44.dp)
                     }

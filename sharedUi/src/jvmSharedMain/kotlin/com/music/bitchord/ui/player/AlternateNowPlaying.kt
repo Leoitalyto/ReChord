@@ -261,7 +261,7 @@ internal fun AlternateNowPlaying(
             onScrub = onScrub, onScrubFinished = onScrubFinished, onFavorite = onFavorite,
             onPrevious = onPrevious, onPlayPause = onPlayPause, onNext = onNext, onMenu = onMenu,
             onOpenPicker = onOpenPicker, pane = pane, lyricsPane = lyricsPane, queuePane = queuePane,
-            volume = volume, quality = quality, actions = actions, landscape = landscape,
+            lyrics = lyrics, volume = volume, quality = quality, actions = actions, landscape = landscape,
             onToggleRotate = onToggleRotate, reduceAnimation = reduceAnimation, modifier = modifier, preview = preview,
         )
         return
