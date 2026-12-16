@@ -57,13 +57,16 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun nowPlayingLayoutLabel(layout: NowPlayingLayout): String = stringResource(
-    when (layout) {
-        NowPlayingLayout.DEFAULT -> Res.string.layout_default
-        NowPlayingLayout.VINYL -> Res.string.layout_vinyl
-        NowPlayingLayout.POSTER -> Res.string.layout_poster
-    },
-)
+fun nowPlayingLayoutLabel(layout: NowPlayingLayout): String = when (layout) {
+    NowPlayingLayout.GIRADISCHI -> "Giradischi"
+    else -> stringResource(
+        when (layout) {
+            NowPlayingLayout.DEFAULT -> Res.string.layout_default
+            NowPlayingLayout.VINYL -> Res.string.layout_vinyl
+            else -> Res.string.layout_poster
+        },
+    )
+}
 
 @Composable
 fun lyricsStyleLabel(style: LyricsStyle): String = stringResource(

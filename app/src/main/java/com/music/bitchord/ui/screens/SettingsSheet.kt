@@ -1535,6 +1535,7 @@ fun SettingsScreen(
                         NowPlayingLayout.DEFAULT to SettingsChoiceKind.DEFAULT_LAYOUT_SETTINGS,
                         NowPlayingLayout.VINYL to SettingsChoiceKind.VINYL_LAYOUT_SETTINGS,
                         NowPlayingLayout.POSTER to SettingsChoiceKind.POSTER_LAYOUT_SETTINGS,
+                        NowPlayingLayout.GIRADISCHI to SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS,
                     )) {
                         val label = stringResource(R.string.hide_volume_bar)
                         val skin = nowPlayingLayoutLabel(layout)
@@ -3807,6 +3808,7 @@ enum class SettingsChoiceKind(@param:StringRes val title: Int) {
     DEFAULT_LAYOUT_SETTINGS(R.string.now_playing_layout),
     VINYL_LAYOUT_SETTINGS(R.string.now_playing_layout),
     POSTER_LAYOUT_SETTINGS(R.string.now_playing_layout),
+    GIRADISCHI_LAYOUT_SETTINGS(R.string.now_playing_layout),
     VINYL_APPEARANCE(R.string.vinyl_appearance),
     LYRICS_STYLE(R.string.lyrics_style),
 }
@@ -4081,6 +4083,7 @@ fun SettingsChoicePage(
             SettingsChoiceKind.DEFAULT_LAYOUT_SETTINGS,
             SettingsChoiceKind.VINYL_LAYOUT_SETTINGS,
             SettingsChoiceKind.POSTER_LAYOUT_SETTINGS,
+            SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS,
         )
         )
     val pageScroll = rememberScrollState()
@@ -4208,7 +4211,8 @@ fun SettingsChoicePage(
             SettingsChoiceKind.NOW_PLAYING_LAYOUT,
             SettingsChoiceKind.DEFAULT_LAYOUT_SETTINGS,
             SettingsChoiceKind.VINYL_LAYOUT_SETTINGS,
-            SettingsChoiceKind.POSTER_LAYOUT_SETTINGS -> {
+            SettingsChoiceKind.POSTER_LAYOUT_SETTINGS,
+            SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS -> {
                 val layout by AppSettings.nowPlayingLayout.collectAsStateWithLifecycle()
                 var defaultHide by rememberSaveable { mutableStateOf(AppSettings.hideVolumeBar.value) }
                 var vinylHide by rememberSaveable { mutableStateOf(AppSettings.hideVinylVolumeBar.value) }
@@ -4222,11 +4226,13 @@ fun SettingsChoicePage(
                 val posterVisualizer by AppSettings.posterVisualizer.collectAsStateWithLifecycle()
                 val posterInteractiveLyrics by AppSettings.posterInteractiveLyrics.collectAsStateWithLifecycle()
                 val vinylLandscapeFullDisc by AppSettings.vinylLandscapeFullDisc.collectAsStateWithLifecycle()
+                val giradischi by AppSettings.giradischiPrefs.collectAsStateWithLifecycle()
                 val hideVolume: (NowPlayingLayout) -> Boolean = { skin ->
                     when (skin) {
                         NowPlayingLayout.DEFAULT -> defaultHide
                         NowPlayingLayout.VINYL -> vinylHide
                         NowPlayingLayout.POSTER -> posterHide
+                        NowPlayingLayout.GIRADISCHI -> giradischi.hideVolume
                     }
                 }
                 NowPlayingLayoutPicker(
@@ -4235,6 +4241,7 @@ fun SettingsChoicePage(
                         SettingsChoiceKind.DEFAULT_LAYOUT_SETTINGS -> NowPlayingLayout.DEFAULT
                         SettingsChoiceKind.VINYL_LAYOUT_SETTINGS -> NowPlayingLayout.VINYL
                         SettingsChoiceKind.POSTER_LAYOUT_SETTINGS -> NowPlayingLayout.POSTER
+                        SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS -> NowPlayingLayout.GIRADISCHI
                         else -> layout
                     },
                     onApply = {
@@ -4267,6 +4274,7 @@ fun SettingsChoicePage(
                                     NowPlayingLayout.DEFAULT -> defaultHide = hidden
                                     NowPlayingLayout.VINYL -> vinylHide = hidden
                                     NowPlayingLayout.POSTER -> posterHide = hidden
+                                    NowPlayingLayout.GIRADISCHI -> AppSettings.setGiradischiPrefs(giradischi.copy(hideVolume = hidden))
                                 }
                             }
                             SettingsRow(
@@ -4282,6 +4290,39 @@ fun SettingsChoicePage(
                                     subtitle = stringResource(R.string.vinyl_landscape_full_disc_subtitle),
                                     trailing = { IosSwitch(checked = vinylLandscapeFullDisc, onCheckedChange = AppSettings::setVinylLandscapeFullDisc) },
                                     onClick = { AppSettings.setVinylLandscapeFullDisc(!vinylLandscapeFullDisc) },
+                                )
+                            }
+                            if (skin == NowPlayingLayout.GIRADISCHI) {
+                                val labelNames = listOf("Copertina del brano", "Colore della copertina", "Etichetta classica")
+                                SettingsRow(
+                                    icon = SfIcons.Album,
+                                    title = "Etichetta del disco",
+                                    subtitle = labelNames[giradischi.label.coerceIn(0, 2)],
+                                    trailing = { Chevron() },
+                                    onClick = { AppSettings.setGiradischiPrefs(giradischi.copy(label = (giradischi.label + 1) % 3)) },
+                                )
+                                SettingsRow(
+                                    icon = SfIcons.Album,
+                                    title = "Velocità del disco",
+                                    subtitle = "${giradischi.rpm} giri",
+                                    trailing = { Chevron() },
+                                    onClick = {
+                                        val next = when (giradischi.rpm) { 33 -> 45; 45 -> 78; else -> 33 }
+                                        AppSettings.setGiradischiPrefs(giradischi.copy(rpm = next))
+                                    },
+                                )
+                                SettingsRow(
+                                    icon = SfIcons.Album,
+                                    title = "Mostra il braccio",
+                                    trailing = { IosSwitch(checked = giradischi.showArm, onCheckedChange = { AppSettings.setGiradischiPrefs(giradischi.copy(showArm = it)) }) },
+                                    onClick = { AppSettings.setGiradischiPrefs(giradischi.copy(showArm = !giradischi.showArm)) },
+                                )
+                                SettingsRow(
+                                    icon = SfIcons.Album,
+                                    title = "Meno animazioni",
+                                    subtitle = "Il disco resta fermo e il braccio si sposta subito",
+                                    trailing = { IosSwitch(checked = giradischi.calm, onCheckedChange = { AppSettings.setGiradischiPrefs(giradischi.copy(calm = it)) }) },
+                                    onClick = { AppSettings.setGiradischiPrefs(giradischi.copy(calm = !giradischi.calm)) },
                                 )
                             }
                             if (skin == NowPlayingLayout.POSTER) {

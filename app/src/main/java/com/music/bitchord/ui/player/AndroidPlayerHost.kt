@@ -130,11 +130,13 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
             NowPlayingLayout.DEFAULT -> AppSettings.hideVolumeBar
             NowPlayingLayout.VINYL -> AppSettings.hideVinylVolumeBar
             NowPlayingLayout.POSTER -> AppSettings.hidePosterVolumeBar
+            NowPlayingLayout.GIRADISCHI -> AppSettings.hideGiradischiVolumeBar
         }
         override val hideStatusBar get() = AppSettings.hideStatusBarInPlayer
         override val lastPlayerScreen get() = AppSettings.lastPlayerScreen
         override val lyricsStyle get() = AppSettings.lyricsStyle
         override val vinylAppearance get() = AppSettings.vinylAppearance
+        override val giradischiPrefs get() = AppSettings.giradischiPrefs
         override val posterVisualizer get() = AppSettings.posterVisualizer
         override val posterInteractiveLyrics get() = AppSettings.posterInteractiveLyrics
         override val vinylLandscapeFullDisc get() = AppSettings.vinylLandscapeFullDisc

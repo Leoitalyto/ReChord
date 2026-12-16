@@ -14,6 +14,7 @@ import com.music.bitchord.data.settings.AudioQuality
 import com.music.bitchord.data.settings.LastPlayerScreen
 import com.music.bitchord.data.settings.NowPlayingLayout
 import com.music.bitchord.data.settings.LyricsStyle
+import com.music.bitchord.data.settings.GiradischiPrefs
 import com.music.bitchord.data.settings.VinylAppearance
 import com.music.bitchord.data.settings.PlayerTheme
 import com.music.bitchord.data.settings.SmartAnalysis
@@ -306,6 +307,7 @@ interface PlayerSettingsSource {
     val lastPlayerScreen: StateFlow<LastPlayerScreen>
     val lyricsStyle: StateFlow<LyricsStyle> get() = DefaultLyricsStyle
     val vinylAppearance: StateFlow<VinylAppearance> get() = DefaultVinylAppearance
+    val giradischiPrefs: StateFlow<GiradischiPrefs> get() = DefaultGiradischiPrefs
     val posterVisualizer: StateFlow<Boolean> get() = DefaultPosterVisualizer
     val posterInteractiveLyrics: StateFlow<Boolean> get() = DefaultTrue
     val vinylLandscapeFullDisc: StateFlow<Boolean> get() = DefaultVinylLandscapeFullDisc
@@ -372,6 +374,7 @@ private val DefaultFalse = MutableStateFlow(false)
 private val DefaultTrue = MutableStateFlow(true)
 private val DefaultLyricsStyle = MutableStateFlow(LyricsStyle.DEFAULT)
 private val DefaultVinylAppearance = MutableStateFlow(VinylAppearance())
+private val DefaultGiradischiPrefs = MutableStateFlow(GiradischiPrefs())
 private val DefaultPosterVisualizer = MutableStateFlow(false)
 private val DefaultVinylLandscapeFullDisc = MutableStateFlow(false)
 private val DefaultPerSongLyricsOffsets = MutableStateFlow<Map<String, Int>>(emptyMap())

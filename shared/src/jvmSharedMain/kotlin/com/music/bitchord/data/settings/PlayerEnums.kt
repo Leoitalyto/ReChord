@@ -27,7 +27,19 @@ enum class AudioQuality(
     ;
 }
 
-enum class NowPlayingLayout { DEFAULT, VINYL, POSTER }
+enum class NowPlayingLayout { DEFAULT, VINYL, POSTER, GIRADISCHI }
+
+/** Choices for the turntable (Giradischi) player skin. */
+data class GiradischiPrefs(
+    /** 0 = cover art, 1 = colour taken from the cover, 2 = classic label. */
+    val label: Int = 0,
+    /** 33, 45 or 78 rpm. */
+    val rpm: Int = 33,
+    val showArm: Boolean = true,
+    /** Disc stays still and the arm moves at once. */
+    val calm: Boolean = false,
+    val hideVolume: Boolean = false,
+)
 
 enum class VinylColorMode { BLACK, ALBUM, CUSTOM }
 

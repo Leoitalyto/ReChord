@@ -254,6 +254,18 @@ internal fun AlternateNowPlaying(
     videoAspect: Float = 16f / 9f,
     artPx: Int = ART_PX,
 ) {
+    if (layout == NowPlayingLayout.GIRADISCHI) {
+        GiradischiNowPlaying(
+            song = song, durationMs = durationMs, artwork = artwork, isPlaying = isPlaying, liked = liked,
+            previousEnabled = previousEnabled, nextEnabled = nextEnabled, canSeek = canSeek, shown = shown,
+            onScrub = onScrub, onScrubFinished = onScrubFinished, onFavorite = onFavorite,
+            onPrevious = onPrevious, onPlayPause = onPlayPause, onNext = onNext, onMenu = onMenu,
+            onOpenPicker = onOpenPicker, pane = pane, lyricsPane = lyricsPane, queuePane = queuePane,
+            volume = volume, quality = quality, actions = actions, landscape = landscape,
+            onToggleRotate = onToggleRotate, reduceAnimation = reduceAnimation, modifier = modifier, preview = preview,
+        )
+        return
+    }
     AlternateNowPlayingBody(
         AlternateNowPlayingArgs(
             layout = layout,

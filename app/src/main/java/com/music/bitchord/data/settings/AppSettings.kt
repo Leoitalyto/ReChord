@@ -854,6 +854,8 @@ object AppSettings {
     val nowPlayingLayout = MutableStateFlow(NowPlayingLayout.DEFAULT)
     val lyricsStyle = MutableStateFlow(LyricsStyle.MOTION)
     val vinylAppearance = MutableStateFlow(VinylAppearance())
+    val giradischiPrefs = MutableStateFlow(GiradischiPrefs())
+    val hideGiradischiVolumeBar = MutableStateFlow(false)
     private const val VINYL_COLOR_MODE = "vinyl_color_mode"
     private const val VINYL_FINISH = "vinyl_finish"
     private const val VINYL_CUSTOM_COLOR = "vinyl_custom_color"
@@ -1482,6 +1484,14 @@ object AppSettings {
             customColor = prefs.getInt(VINYL_CUSTOM_COLOR, defaultVinyl.customColor),
             secondaryColor = if (prefs.contains(VINYL_SECONDARY_COLOR)) prefs.getInt(VINYL_SECONDARY_COLOR, 0) else null,
         )
+        giradischiPrefs.value = GiradischiPrefs(
+            label = prefs.getInt(KEY_GIRADISCHI_LABEL, 0).coerceIn(0, 2),
+            rpm = prefs.getInt(KEY_GIRADISCHI_RPM, 33).takeIf { it == 33 || it == 45 || it == 78 } ?: 33,
+            showArm = prefs.getBoolean(KEY_GIRADISCHI_ARM, true),
+            calm = prefs.getBoolean(KEY_GIRADISCHI_CALM, false),
+            hideVolume = prefs.getBoolean(KEY_GIRADISCHI_HIDE_VOLUME, false),
+        )
+        hideGiradischiVolumeBar.value = giradischiPrefs.value.hideVolume
         val savedLyricsStyle = prefs.getString(KEY_LYRICS_STYLE, null)
         lyricsStyle.value = LyricsStyle.entries.firstOrNull { it.name == savedLyricsStyle && it != LyricsStyle.DEFAULT }
             ?: LyricsStyle.MOTION
@@ -2443,6 +2453,19 @@ object AppSettings {
             }
         }
         return out
+    }
+
+    fun setGiradischiPrefs(value: GiradischiPrefs) {
+        if (giradischiPrefs.value == value) return
+        giradischiPrefs.value = value
+        hideGiradischiVolumeBar.value = value.hideVolume
+        prefs.edit()
+            .putInt(KEY_GIRADISCHI_LABEL, value.label)
+            .putInt(KEY_GIRADISCHI_RPM, value.rpm)
+            .putBoolean(KEY_GIRADISCHI_ARM, value.showArm)
+            .putBoolean(KEY_GIRADISCHI_CALM, value.calm)
+            .putBoolean(KEY_GIRADISCHI_HIDE_VOLUME, value.hideVolume)
+            .apply()
     }
 
     fun setVinylAppearance(value: VinylAppearance) {
@@ -3445,6 +3468,11 @@ object AppSettings {
     private const val KEY_STOP_ON_TASK_REMOVED = "stop_on_task_removed"
     private const val KEY_HIDE_VOLUME_BAR = "hide_volume_bar"
     private const val KEY_HIDE_VINYL_VOLUME_BAR = "hide_vinyl_volume_bar"
+    private const val KEY_GIRADISCHI_LABEL = "giradischi_label"
+    private const val KEY_GIRADISCHI_RPM = "giradischi_rpm"
+    private const val KEY_GIRADISCHI_ARM = "giradischi_arm"
+    private const val KEY_GIRADISCHI_CALM = "giradischi_calm"
+    private const val KEY_GIRADISCHI_HIDE_VOLUME = "giradischi_hide_volume"
     private const val KEY_HIDE_POSTER_VOLUME_BAR = "hide_poster_volume_bar"
     private const val KEY_POSTER_VISUALIZER = "poster_visualizer"
     private const val KEY_POSTER_INTERACTIVE_LYRICS = "poster_interactive_lyrics"
