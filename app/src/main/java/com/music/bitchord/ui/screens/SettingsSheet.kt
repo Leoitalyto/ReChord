@@ -4293,6 +4293,7 @@ fun SettingsChoicePage(
                                 )
                             }
                             if (skin == NowPlayingLayout.GIRADISCHI) {
+                                com.music.bitchord.premium.GiradischiAccountRow()
                                 val labelNames = listOf("Copertina del brano", "Colore della copertina", "Etichetta classica")
                                 SettingsRow(
                                     icon = SfIcons.Album,

@@ -1,0 +1,15 @@
+rules_version = '2';
+// The app never writes here directly: every write goes through the Cloud
+// Functions, which run with admin rights and ignore these rules. A signed-in
+// user may only read their own unlock record.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /entitlements/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
