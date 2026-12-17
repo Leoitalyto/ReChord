@@ -469,6 +469,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         com.music.bitchord.data.settings.AppTelemetry.pingIfDue(applicationContext)
+        com.music.bitchord.premium.PremiumAccess.onResume()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -492,6 +493,7 @@ class MainActivity : AppCompatActivity() {
         JamInviteLink.consume(intent)
         // Likewise for a link tapped or shared from another app — see [MusicLink].
         MusicLink.consume(intent)
+        com.music.bitchord.premium.PaypalReturnLink.consume(intent)
         setContent {
             val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
@@ -555,6 +557,7 @@ class MainActivity : AppCompatActivity() {
                             appBackdrop = appBackdrop,
                         )
                     }
+                    com.music.bitchord.premium.PremiumUnlockHost()
                 }
                 }
             }
@@ -605,6 +608,7 @@ class MainActivity : AppCompatActivity() {
         PlayerDeepLink.consume(intent)
         JamInviteLink.consume(intent)
         MusicLink.consume(intent)
+        com.music.bitchord.premium.PaypalReturnLink.consume(intent)
     }
 }
 

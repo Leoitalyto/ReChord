@@ -73,6 +73,16 @@ android {
                 ?: providers.environmentVariable("STATS_API_URL").orNull
             ).orEmpty().trim()
         buildConfigField("String", "STATS_API_URL", "\"${statsApiUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        // Giradischi unlock (see com.music.bitchord.premium). Public Firebase
+        // identifiers, kept out of the source like the values above. Any one
+        // empty leaves the Giradischi layout locked, which is the safe side.
+        for (key in listOf("FIREBASE_PROJECT_ID", "FIREBASE_API_KEY", "GOOGLE_WEB_CLIENT_ID")) {
+            val value = (
+                localProps.getProperty(key)?.takeIf { it.isNotBlank() }
+                    ?: providers.environmentVariable(key).orNull
+                ).orEmpty().trim()
+            buildConfigField("String", key, "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        }
         // Which release assets are this app's: the phone and TV APKs ship in
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
@@ -449,6 +459,12 @@ dependencies {
     // See com.music.bitchord.data.backup.DriveAuth. Only the authorization
     // client: Drive itself is plain REST calls over OkHttp.
     implementation("com.google.android.gms:play-services-auth:21.3.0")
+    // ---- Giradischi unlock: Google sign-in through Credential Manager ----
+    // See com.music.bitchord.premium.GoogleAccount. Firebase is reached over
+    // plain REST (OkHttp), so no Firebase SDK is bundled.
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     // Opens the watch app after an update, so its install prompt is on screen.
     implementation("androidx.wear:wear-remote-interactions:1.1.0")
 

@@ -266,6 +266,14 @@
                     android:pathPattern="/invite/......" />
             </intent-filter>
 
+            <!-- Back from PayPal after the Giradischi unlock payment. See premium.PaypalReturnLink. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="rechord" android:host="paypal" />
+            </intent-filter>
+
             <!-- Custom scheme for Listen Together invites on custom server deployments. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

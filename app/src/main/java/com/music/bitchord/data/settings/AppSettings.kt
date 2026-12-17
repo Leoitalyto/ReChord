@@ -29,6 +29,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import com.music.bitchord.premium.PremiumGate
 
 
 /**
@@ -851,10 +852,15 @@ object AppSettings {
      * its cost (blobs that drift are a full-screen blur redrawn while they move,
      * where a mesh is drawn once per track and then composited).
      */
+    // On screen: what the listener chose, gated by PremiumGate (see publishPremiumGated).
     val nowPlayingLayout = MutableStateFlow(NowPlayingLayout.DEFAULT)
+    /** What the listener chose and what is saved; may be a locked layout. */
+    @Volatile private var chosenNowPlayingLayout = NowPlayingLayout.DEFAULT
     val lyricsStyle = MutableStateFlow(LyricsStyle.MOTION)
     val vinylAppearance = MutableStateFlow(VinylAppearance())
+    /** Giradischi options in use, gated by [PremiumGate] like [nowPlayingLayout]. */
     val giradischiPrefs = MutableStateFlow(GiradischiPrefs())
+    @Volatile private var chosenGiradischiPrefs = GiradischiPrefs()
     val hideGiradischiVolumeBar = MutableStateFlow(false)
     private const val VINYL_COLOR_MODE = "vinyl_color_mode"
     private const val VINYL_FINISH = "vinyl_finish"
@@ -1188,6 +1194,7 @@ object AppSettings {
      */
     fun init(context: Context, authStore: AuthStore) {
         prefs = context.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE)
+        PremiumGate.addListener { publishPremiumGated() }
         this.authStore = authStore
         if (prefs.all.isEmpty()) {
             val isCarMode = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
@@ -1473,7 +1480,7 @@ object AppSettings {
         showTotalDuration.value = prefs.getBoolean(KEY_SHOW_TOTAL_DURATION, false)
         // The old legacy mesh switch answers until a theme has been picked.
         val savedLayout = prefs.getString(KEY_NOW_PLAYING_LAYOUT, null)
-        nowPlayingLayout.value = NowPlayingLayout.entries.firstOrNull { it.name == savedLayout }
+        chosenNowPlayingLayout = NowPlayingLayout.entries.firstOrNull { it.name == savedLayout }
             ?: NowPlayingLayout.DEFAULT
         val defaultVinyl = VinylAppearance()
         val vinylColor = prefs.getString(VINYL_COLOR_MODE, null)
@@ -1484,7 +1491,7 @@ object AppSettings {
             customColor = prefs.getInt(VINYL_CUSTOM_COLOR, defaultVinyl.customColor),
             secondaryColor = if (prefs.contains(VINYL_SECONDARY_COLOR)) prefs.getInt(VINYL_SECONDARY_COLOR, 0) else null,
         )
-        giradischiPrefs.value = GiradischiPrefs(
+        chosenGiradischiPrefs = GiradischiPrefs(
             label = prefs.getInt(KEY_GIRADISCHI_LABEL, 0).coerceIn(0, 2),
             rpm = prefs.getInt(KEY_GIRADISCHI_RPM, 33).takeIf { it == 33 || it == 45 || it == 78 } ?: 33,
             showArm = prefs.getBoolean(KEY_GIRADISCHI_ARM, true),
@@ -1492,6 +1499,7 @@ object AppSettings {
             hideVolume = prefs.getBoolean(KEY_GIRADISCHI_HIDE_VOLUME, false),
             fullCover = prefs.getBoolean(KEY_GIRADISCHI_FULL_COVER, false),
         )
+        publishPremiumGated()
         hideGiradischiVolumeBar.value = giradischiPrefs.value.hideVolume
         val savedLyricsStyle = prefs.getString(KEY_LYRICS_STYLE, null)
         lyricsStyle.value = LyricsStyle.entries.firstOrNull { it.name == savedLyricsStyle && it != LyricsStyle.DEFAULT }
@@ -2379,8 +2387,10 @@ object AppSettings {
         coverOverCellular: Boolean,
         canvasAutoHide: Boolean,
     ) {
+        if (PremiumGate.isLocked(layout)) PremiumGate.requestUnlock()
+        else chosenNowPlayingLayout = layout
         prefs.edit()
-            .putString(KEY_NOW_PLAYING_LAYOUT, layout.name)
+            .putString(KEY_NOW_PLAYING_LAYOUT, chosenNowPlayingLayout.name)
             .putBoolean(KEY_HIDE_VOLUME_BAR, defaultHideVolume)
             .putBoolean(KEY_HIDE_VINYL_VOLUME_BAR, vinylHideVolume)
             .putBoolean(KEY_HIDE_POSTER_VOLUME_BAR, posterHideVolume)
@@ -2396,13 +2406,28 @@ object AppSettings {
         playerTheme.value = theme
         canvasOverCellular.value = coverOverCellular
         spotifyCanvasAutoHide.value = canvasAutoHide
-        nowPlayingLayout.value = layout
+        publishPremiumGated()
     }
 
     fun setNowPlayingLayout(value: NowPlayingLayout) {
-        if (nowPlayingLayout.value == value) return
-        nowPlayingLayout.value = value
+        if (PremiumGate.isLocked(value)) {
+            PremiumGate.requestUnlock()
+            return
+        }
+        if (chosenNowPlayingLayout == value && nowPlayingLayout.value == value) return
+        chosenNowPlayingLayout = value
+        publishPremiumGated()
         prefs.edit().putString(KEY_NOW_PLAYING_LAYOUT, value.name).apply()
+    }
+
+    /**
+     * Shows what the listener chose, minus what is still locked. Runs at load,
+     * after every change of choice and whenever the unlock changes, so a
+     * purchase brings the saved Giradischi choice back on its own.
+     */
+    private fun publishPremiumGated() {
+        nowPlayingLayout.value = PremiumGate.effectiveLayout(chosenNowPlayingLayout)
+        giradischiPrefs.value = PremiumGate.effectiveGiradischi(chosenGiradischiPrefs)
     }
 
     fun setPosterVisualizer(enabled: Boolean) {
@@ -2456,9 +2481,16 @@ object AppSettings {
         return out
     }
 
-    fun setGiradischiPrefs(value: GiradischiPrefs) {
-        if (giradischiPrefs.value == value) return
-        giradischiPrefs.value = value
+    fun setGiradischiPrefs(requested: GiradischiPrefs) {
+        // Locked: the screen shows fullCover off, so a copy of it must not
+        // wipe the saved choice, and switching it on asks for the unlock.
+        val value = if (PremiumGate.unlocked.value) requested else {
+            if (requested.fullCover && !giradischiPrefs.value.fullCover) PremiumGate.requestUnlock()
+            requested.copy(fullCover = chosenGiradischiPrefs.fullCover)
+        }
+        if (chosenGiradischiPrefs == value) return
+        chosenGiradischiPrefs = value
+        publishPremiumGated()
         hideGiradischiVolumeBar.value = value.hideVolume
         prefs.edit()
             .putInt(KEY_GIRADISCHI_LABEL, value.label)

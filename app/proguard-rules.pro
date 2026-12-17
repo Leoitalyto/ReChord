@@ -96,3 +96,9 @@
 -dontwarn org.conscrypt.**
 -dontwarn com.android.org.conscrypt.**
 -dontwarn io.github.muntashirakon.adb.**
+
+# Giradischi unlock: Credential Manager finds its Play services provider by
+# reflection, and the Google ID token credential is rebuilt from a Bundle.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }

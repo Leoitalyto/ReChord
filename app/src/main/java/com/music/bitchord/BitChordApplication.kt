@@ -170,6 +170,8 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
                 ?.let { Innertube.selectChannel(it.pageId, it.dataSyncId, it.authUser) }
             CoroutineScope(Dispatchers.IO).launch { Innertube.ensureSessionScope() }
         }
+        // Before AppSettings, so the saved layout is gated from the first read.
+        com.music.bitchord.premium.PremiumAccess.init(this)
         AppSettings.init(this, authStore)
         if (!AppSettings.reduceDynamicBlur.value) {
             com.music.bitchord.ui.components.backdrop.GlassShaderWarmup.warmUp()
