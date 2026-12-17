@@ -95,10 +95,22 @@ jobs:
         shell: bash
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.PREVIEW_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
-          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
+          # Preferred: the encrypted key in ci/, opened by a short password
+          # that is easy to paste from a phone. The long base64 secret stays
+          # as a fallback for older setups.
+          PW=$(printf '%s' "$PREVIEW_KEYSTORE_PASSWORD" | tr -d ' \t\r\n')
+          export PW
+          if [ -n "$PW" ]; then
+            if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in ci/preview-keystore.enc \
+              -out "ci-debug.keystore" -pass env:PW 2>/dev/null; then
+              echo "::error::PREVIEW_KEYSTORE_PASSWORD does not open ci/preview-keystore.enc (${#PW} characters)"
+              exit 1
+            fi
+          elif [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "::warning::DEBUG_KEYSTORE_BASE64 missing, using a temporary Preview key"
             keytool -genkeypair -keystore "ci-debug.keystore" -storepass android -keypass android \
               -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
