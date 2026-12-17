@@ -104,10 +104,21 @@ jobs:
               -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           else
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "ci-debug.keystore"
+            # A secret pasted from a phone can carry spaces or line breaks.
+            clean=$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d ' \t\r\n')
+            if ! printf '%s' "$clean" | base64 -d > "ci-debug.keystore" 2>/dev/null; then
+              echo "::error::DEBUG_KEYSTORE_BASE64 is not valid base64 (${#clean} characters after cleanup)"
+              exit 1
+            fi
           fi
-          keytool -list -keystore "ci-debug.keystore" \
-            -storepass android -alias androiddebugkey >/dev/null
+          if ! keytool -list -keystore "ci-debug.keystore" \
+            -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+            echo "::error::DEBUG_KEYSTORE_BASE64 does not decode to the Preview keystore ($(wc -c < ci-debug.keystore) bytes)"
+            exit 1
+          fi
+          sha1=$(keytool -list -v -keystore "ci-debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null |
+            awk '/SHA1:/ {print $2; exit}')
+          echo "::notice::Preview signing certificate SHA-1 $sha1"
 
       - name: Assemble signed ARM64 Preview APK
         env:
