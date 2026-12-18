@@ -60,6 +60,7 @@ import org.jetbrains.compose.resources.stringResource
 fun nowPlayingLayoutLabel(layout: NowPlayingLayout): String = when (layout) {
     NowPlayingLayout.GIRADISCHI -> "Giradischi"
     NowPlayingLayout.AURALIS -> "Auralis"
+    NowPlayingLayout.TELEVISORE -> "Televisore"
     else -> stringResource(
         when (layout) {
             NowPlayingLayout.DEFAULT -> Res.string.layout_default

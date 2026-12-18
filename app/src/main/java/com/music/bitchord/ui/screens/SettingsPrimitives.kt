@@ -1311,6 +1311,7 @@ enum class SettingsChoiceKind(@param:StringRes val title: Int) {
     TAPE_DECK_LAYOUT_SETTINGS(R.string.now_playing_layout),
     GIRADISCHI_LAYOUT_SETTINGS(R.string.now_playing_layout),
     AURALIS_LAYOUT_SETTINGS(R.string.now_playing_layout),
+    TELEVISORE_LAYOUT_SETTINGS(R.string.now_playing_layout),
     VINYL_APPEARANCE(R.string.vinyl_appearance),
     TAPE_DECK_APPEARANCE(R.string.tape_deck_appearance),
     LYRICS_STYLE(R.string.lyrics_style),

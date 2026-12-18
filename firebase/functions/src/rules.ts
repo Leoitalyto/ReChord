@@ -17,13 +17,14 @@ export type Access = "exempt" | "paid" | "locked" | "device_limit";
  * Every paid layout, each unlocked on its own. "giradischi" came first: its
  * payments and entitlements from before products existed carry no product.
  */
-export const PRODUCTS = ["giradischi", "auralis"] as const;
+export const PRODUCTS = ["giradischi", "auralis", "televisore"] as const;
 export type Product = typeof PRODUCTS[number];
 export const DEFAULT_PRODUCT: Product = "giradischi";
 
 export const PRODUCT_TITLES: Record<Product, string> = {
   giradischi: "Giradischi",
   auralis: "Auralis",
+  televisore: "Televisore",
 };
 
 /** The product an app asks for; older apps send none and mean the Giradischi. */

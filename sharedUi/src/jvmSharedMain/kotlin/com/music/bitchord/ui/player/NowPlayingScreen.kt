@@ -1491,7 +1491,8 @@ private fun rememberNowPlayingMediaState(
         }
         val alternateLayout = layout != NowPlayingLayout.DEFAULT
         val pictureId = companionVideoId ?: song.videoId
-        val videoAllowed = layout == NowPlayingLayout.DEFAULT && !layoutPreview
+        // The Televisore shows the music video inside its own screen.
+        val videoAllowed = (layout == NowPlayingLayout.DEFAULT || layout == NowPlayingLayout.TELEVISORE) && !layoutPreview
         val videoMode = videoAllowed && (companionVideoId != null || showsMusicVideo(song))
         val videoPresentation = videoAllowed && (videoMode || fullVideoMode)
         val squareVideo = videoMode && VideoThumbnails.square

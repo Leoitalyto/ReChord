@@ -18,6 +18,7 @@ class PremiumGateTest {
     private val none = emptySet<PremiumProduct>()
     private val giradischi = setOf(PremiumProduct.GIRADISCHI)
     private val auralis = setOf(PremiumProduct.AURALIS)
+    private val televisore = setOf(PremiumProduct.TELEVISORE)
 
     @Test
     fun `locked paid layouts fall back to the default layout`() {
@@ -39,6 +40,20 @@ class PremiumGateTest {
     }
 
     @Test
+    fun `the Televisore is its own product`() {
+        assertEquals(NowPlayingLayout.DEFAULT, PremiumGate.effectiveLayout(NowPlayingLayout.TELEVISORE, none))
+        assertEquals(NowPlayingLayout.DEFAULT, PremiumGate.effectiveLayout(NowPlayingLayout.TELEVISORE, giradischi + auralis))
+        assertEquals(NowPlayingLayout.TELEVISORE, PremiumGate.effectiveLayout(NowPlayingLayout.TELEVISORE, televisore))
+        assertTrue(PremiumGate.isLocked(NowPlayingLayout.AURALIS, televisore))
+        assertEquals(PremiumProduct.TELEVISORE, PremiumProduct.forLayout(NowPlayingLayout.TELEVISORE))
+        assertEquals(PremiumProduct.TELEVISORE, PremiumProduct.fromId("televisore"))
+        assertEquals(
+            setOf(PremiumProduct.TELEVISORE),
+            PremiumPolicy.unlockedProducts(PremiumPolicy.parseProducts("locked") { if (it == "televisore") "paid" else null }!!),
+        )
+    }
+
+    @Test
     fun `full disc cover stays off until the Giradischi is unlocked and other options are kept`() {
         val chosen = GiradischiPrefs(rpm = 45, fullCover = true)
         assertEquals(GiradischiPrefs(rpm = 45, fullCover = false), PremiumGate.effectiveGiradischi(chosen, none))
@@ -50,11 +65,19 @@ class PremiumGateTest {
     fun `server answers per product, older servers only for the Giradischi`() {
         val answer = mapOf("giradischi" to "locked", "auralis" to "paid")
         assertEquals(
-            mapOf(PremiumProduct.GIRADISCHI to PremiumStatus.LOCKED, PremiumProduct.AURALIS to PremiumStatus.PAID),
+            mapOf(
+                PremiumProduct.GIRADISCHI to PremiumStatus.LOCKED,
+                PremiumProduct.AURALIS to PremiumStatus.PAID,
+                PremiumProduct.TELEVISORE to PremiumStatus.LOCKED,
+            ),
             PremiumPolicy.parseProducts("locked") { answer[it] },
         )
         assertEquals(
-            mapOf(PremiumProduct.GIRADISCHI to PremiumStatus.PAID, PremiumProduct.AURALIS to PremiumStatus.LOCKED),
+            mapOf(
+                PremiumProduct.GIRADISCHI to PremiumStatus.PAID,
+                PremiumProduct.AURALIS to PremiumStatus.LOCKED,
+                PremiumProduct.TELEVISORE to PremiumStatus.LOCKED,
+            ),
             PremiumPolicy.parseProducts("paid") { null },
         )
         assertNull(PremiumPolicy.parseProducts(null) { "paid" })

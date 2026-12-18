@@ -57,6 +57,9 @@ test("each layout is its own product", () => {
   assert.equal(validProduct(undefined), "giradischi");
   assert.equal(validProduct("auralis"), "auralis");
   assert.equal(validProduct("evil"), "giradischi");
+  assert.equal(validProduct("televisore"), "televisore");
+  assert.equal(entitlementStatusFor({ status: "paid", products: { auralis: { status: "paid" } } }, "televisore"), undefined);
+  assert.equal(entitlementStatusFor({ products: { televisore: { status: "paid" } } }, "televisore"), "paid");
   assert.equal(entitlementStatusFor({ status: "paid" }, "giradischi"), "paid");
   assert.equal(entitlementStatusFor({ status: "paid" }, "auralis"), undefined);
   assert.equal(entitlementStatusFor({ status: "paid", products: { auralis: { status: "paid" } } }, "auralis"), "paid");
@@ -73,4 +76,6 @@ test("custom_id carries the product, old orders are the Giradischi", () => {
   assert.equal(checkCapturedOrder(order({ custom_id: "u1|auralis" }), "u1", "auralis").ok, true);
   assert.equal(checkCapturedOrder(order({ custom_id: "u1|auralis" }), "u1", "giradischi").reason, "wrong_product");
   assert.equal(checkCapturedOrder(order(), "u1", "auralis").reason, "wrong_product");
+  assert.deepEqual(parseCustomId("u1|televisore"), { uid: "u1", product: "televisore" });
+  assert.equal(checkCapturedOrder(order({ custom_id: "u1|televisore" }), "u1", "televisore").ok, true);
 });

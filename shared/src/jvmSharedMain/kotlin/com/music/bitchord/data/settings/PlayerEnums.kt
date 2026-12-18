@@ -28,7 +28,7 @@ enum class AudioQuality(
 }
 
 /** Saved by name; new layouts go at the end, and an unknown saved name falls back to DEFAULT. */
-enum class NowPlayingLayout { DEFAULT, VINYL, POSTER, TAPE_DECK, GIRADISCHI, AURALIS }
+enum class NowPlayingLayout { DEFAULT, VINYL, POSTER, TAPE_DECK, GIRADISCHI, AURALIS, TELEVISORE }
 
 /** Choices for the tube-amplifier (Auralis) player skin. */
 data class AuralisPrefs(
@@ -36,6 +36,40 @@ data class AuralisPrefs(
     val calm: Boolean = false,
     val hideVolume: Boolean = false,
 )
+
+/** Choices for the vintage TV (Televisore) player skin. */
+data class TelevisorePrefs(
+    /** No flicker, no switch-on glow, the speaker grille stays still. */
+    val calm: Boolean = false,
+    /** Thin cathode-ray lines over the picture. */
+    val scanlines: Boolean = true,
+    /** The picture in black and white, as on the first sets. */
+    val blackWhite: Boolean = false,
+    val hideVolume: Boolean = false,
+)
+
+/**
+ * The listener's own videos shown on the Televisore's screen, muted, while the
+ * music plays: one per song ([bySong], keyed by the song's id) and one for every
+ * song ([allSongs]). Content URIs on this phone, so never part of a backup.
+ */
+data class TelevisoreVideos(
+    val allSongs: String? = null,
+    val bySong: Map<String, String> = emptyMap(),
+) {
+    /** The video for [songId]: its own first, then the one for every song. */
+    fun forSong(songId: String): String? = bySong[songId] ?: allSongs
+
+    fun withSong(songId: String, uri: String?): TelevisoreVideos =
+        copy(bySong = if (uri == null) bySong - songId else bySong + (songId to uri))
+
+    /** Drops [uri] wherever it is used: the file is gone or no longer readable. */
+    fun without(uri: String): TelevisoreVideos =
+        TelevisoreVideos(allSongs.takeIf { it != uri }, bySong.filterValues { it != uri })
+
+    /** Every video in use, once each. */
+    fun uris(): Set<String> = bySong.values.toSet() + listOfNotNull(allSongs)
+}
 
 /** Choices for the turntable (Giradischi) player skin. */
 data class GiradischiPrefs(

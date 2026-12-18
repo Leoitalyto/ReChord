@@ -905,6 +905,11 @@ object AppSettings {
     /** Auralis options. Not gated: they only matter once the layout is unlocked. */
     val auralisPrefs = MutableStateFlow(AuralisPrefs())
     val hideAuralisVolumeBar = MutableStateFlow(false)
+    /** Televisore options. Not gated: they only matter once the layout is unlocked. */
+    val televisorePrefs = MutableStateFlow(TelevisorePrefs())
+    val hideTelevisoreVolumeBar = MutableStateFlow(false)
+    /** The listener's own videos for the Televisore's screen; on this phone only. */
+    val televisoreVideos = MutableStateFlow(TelevisoreVideos())
     val tapeDeckAppearance = MutableStateFlow(TapeDeckAppearance())
     private const val TAPE_DECK_REEL_FINISH = "tape_deck_reel_finish"
     private const val TAPE_DECK_COLOR_MODE = "tape_deck_color_mode"
@@ -1566,6 +1571,17 @@ object AppSettings {
             hideVolume = prefs.getBoolean(KEY_AURALIS_HIDE_VOLUME, false),
         )
         hideAuralisVolumeBar.value = auralisPrefs.value.hideVolume
+        televisorePrefs.value = TelevisorePrefs(
+            calm = prefs.getBoolean(KEY_TELEVISORE_CALM, false),
+            scanlines = prefs.getBoolean(KEY_TELEVISORE_SCANLINES, true),
+            blackWhite = prefs.getBoolean(KEY_TELEVISORE_BLACK_WHITE, false),
+            hideVolume = prefs.getBoolean(KEY_TELEVISORE_HIDE_VOLUME, false),
+        )
+        hideTelevisoreVolumeBar.value = televisorePrefs.value.hideVolume
+        televisoreVideos.value = TelevisoreVideos(
+            allSongs = prefs.getString(KEY_TELEVISORE_ALL_VIDEO, null)?.takeIf { it.isNotBlank() },
+            bySong = readTelevisoreSongVideos(prefs.getString(KEY_TELEVISORE_SONG_VIDEOS, null)),
+        )
         val defaultTapeDeck = TapeDeckAppearance()
         val reelFinish = prefs.getString(TAPE_DECK_REEL_FINISH, null)
         val reelColor = prefs.getString(TAPE_DECK_COLOR_MODE, null)
@@ -2633,6 +2649,39 @@ object AppSettings {
             .apply()
     }
 
+    fun setTelevisorePrefs(value: TelevisorePrefs) {
+        if (televisorePrefs.value == value) return
+        televisorePrefs.value = value
+        hideTelevisoreVolumeBar.value = value.hideVolume
+        prefs.edit()
+            .putBoolean(KEY_TELEVISORE_CALM, value.calm)
+            .putBoolean(KEY_TELEVISORE_SCANLINES, value.scanlines)
+            .putBoolean(KEY_TELEVISORE_BLACK_WHITE, value.blackWhite)
+            .putBoolean(KEY_TELEVISORE_HIDE_VOLUME, value.hideVolume)
+            .apply()
+    }
+
+    fun setTelevisoreVideos(value: TelevisoreVideos) {
+        if (televisoreVideos.value == value) return
+        televisoreVideos.value = value
+        val songs = org.json.JSONObject()
+        value.bySong.forEach { (song, uri) -> songs.put(song, uri) }
+        prefs.edit()
+            .putString(KEY_TELEVISORE_ALL_VIDEO, value.allSongs)
+            .putString(KEY_TELEVISORE_SONG_VIDEOS, songs.toString())
+            .apply()
+    }
+
+    private fun readTelevisoreSongVideos(json: String?): Map<String, String> {
+        if (json.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(json)
+            obj.keys().asSequence().mapNotNull { key ->
+                obj.optString(key).takeIf { it.isNotBlank() }?.let { key to it }
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
     fun setVinylAppearance(value: VinylAppearance) {
         if (vinylAppearance.value == value) return
         vinylAppearance.value = value
@@ -3556,6 +3605,9 @@ object AppSettings {
      * Downloads page would read as empty while the space stayed used.
      */
     private val DEVICE_LOCAL = setOf(
+        // Content URIs readable only on this phone, with a grant a restore can't bring.
+        KEY_TELEVISORE_ALL_VIDEO,
+        KEY_TELEVISORE_SONG_VIDEOS,
         "downloaded_tracks",
         "downloaded_tracks_metadata",
         "downloaded_track_copies",
@@ -3680,6 +3732,12 @@ object AppSettings {
     private const val KEY_GIRADISCHI_FULL_COVER = "giradischi_full_cover"
     private const val KEY_AURALIS_CALM = "auralis_calm"
     private const val KEY_AURALIS_HIDE_VOLUME = "auralis_hide_volume"
+    private const val KEY_TELEVISORE_CALM = "televisore_calm"
+    private const val KEY_TELEVISORE_SCANLINES = "televisore_scanlines"
+    private const val KEY_TELEVISORE_BLACK_WHITE = "televisore_black_white"
+    private const val KEY_TELEVISORE_HIDE_VOLUME = "televisore_hide_volume"
+    private const val KEY_TELEVISORE_ALL_VIDEO = "televisore_all_video"
+    private const val KEY_TELEVISORE_SONG_VIDEOS = "televisore_song_videos"
     private const val KEY_HIDE_POSTER_VOLUME_BAR = "hide_poster_volume_bar"
     private const val KEY_HIDE_TAPE_DECK_VOLUME_BAR = "hide_tape_deck_volume_bar"
     private const val KEY_POSTER_VISUALIZER = "poster_visualizer"

@@ -33,6 +33,7 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.LyricsStyle
 import com.music.bitchord.data.settings.NowPlayingLayout
+import com.music.bitchord.data.settings.TelevisoreVideos
 import com.music.bitchord.data.settings.VinylAppearance
 import com.music.bitchord.data.settings.LastPlayerScreen
 import com.music.bitchord.playback.MusicOnlyPlayback
@@ -132,6 +133,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
             NowPlayingLayout.POSTER -> AppSettings.hidePosterVolumeBar
             NowPlayingLayout.GIRADISCHI -> AppSettings.hideGiradischiVolumeBar
             NowPlayingLayout.AURALIS -> AppSettings.hideAuralisVolumeBar
+            NowPlayingLayout.TELEVISORE -> AppSettings.hideTelevisoreVolumeBar
             NowPlayingLayout.TAPE_DECK -> AppSettings.hideTapeDeckVolumeBar
         }
         override val hideStatusBar get() = AppSettings.hideStatusBarInPlayer
@@ -140,6 +142,9 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val vinylAppearance get() = AppSettings.vinylAppearance
         override val giradischiPrefs get() = AppSettings.giradischiPrefs
         override val auralisPrefs get() = AppSettings.auralisPrefs
+        override val televisorePrefs get() = AppSettings.televisorePrefs
+        override val televisoreVideos get() = AppSettings.televisoreVideos
+        override fun setTelevisoreVideos(value: TelevisoreVideos) = AppSettings.setTelevisoreVideos(value)
         override val posterVisualizer get() = AppSettings.posterVisualizer
         override val posterInteractiveLyrics get() = AppSettings.posterInteractiveLyrics
         override val posterAnimatedArtwork get() = AppSettings.posterAnimatedArtwork
@@ -233,6 +238,20 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     override val musicVideoQuality: StateFlow<MusicVideoQualityUi> get() = MusicVideoEngine.quality
 
     override fun setMusicVideoQuality(height: Int?) = MusicVideoEngine.setQuality(height)
+
+    @Composable
+    override fun rememberPersonalVideoPicker(onPicked: (String) -> Unit): (() -> Unit)? =
+        rememberAndroidPersonalVideoPicker(onPicked)
+
+    @Composable
+    override fun PersonalVideo(
+        uri: String,
+        playing: Boolean,
+        restartKey: Any?,
+        onRenderedChanged: (Boolean) -> Unit,
+        onError: () -> Unit,
+        modifier: Modifier,
+    ) = AndroidPersonalVideo(uri, playing, restartKey, onRenderedChanged, onError, modifier)
 
     @Composable
     override fun rememberRemoteArtworkUrl(song: Song?): String? =

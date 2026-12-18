@@ -488,6 +488,7 @@ fun SettingsChoicePage(
             SettingsChoiceKind.TAPE_DECK_LAYOUT_SETTINGS,
             SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS,
             SettingsChoiceKind.AURALIS_LAYOUT_SETTINGS,
+            SettingsChoiceKind.TELEVISORE_LAYOUT_SETTINGS,
         )
         )
     val pageScroll = rememberScrollState()
@@ -618,7 +619,8 @@ fun SettingsChoicePage(
             SettingsChoiceKind.POSTER_LAYOUT_SETTINGS,
             SettingsChoiceKind.TAPE_DECK_LAYOUT_SETTINGS,
             SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS,
-            SettingsChoiceKind.AURALIS_LAYOUT_SETTINGS -> NowPlayingLayoutChoiceSection(
+            SettingsChoiceKind.AURALIS_LAYOUT_SETTINGS,
+            SettingsChoiceKind.TELEVISORE_LAYOUT_SETTINGS -> NowPlayingLayoutChoiceSection(
                 choice = choice,
                 fixedPage = fixedPage,
                 localOnly = localOnly,
@@ -700,6 +702,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
     val vinylLandscapeFullDisc by AppSettings.vinylLandscapeFullDisc.collectAsStateWithLifecycle()
     val giradischi by AppSettings.giradischiPrefs.collectAsStateWithLifecycle()
     val auralis by AppSettings.auralisPrefs.collectAsStateWithLifecycle()
+    val televisore by AppSettings.televisorePrefs.collectAsStateWithLifecycle()
     val hideVolume: (NowPlayingLayout) -> Boolean = { skin ->
         when (skin) {
             NowPlayingLayout.DEFAULT -> defaultHide
@@ -708,6 +711,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
             NowPlayingLayout.TAPE_DECK -> tapeDeckHide
             NowPlayingLayout.GIRADISCHI -> giradischi.hideVolume
             NowPlayingLayout.AURALIS -> auralis.hideVolume
+            NowPlayingLayout.TELEVISORE -> televisore.hideVolume
         }
     }
     NowPlayingLayoutPicker(
@@ -719,6 +723,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
             SettingsChoiceKind.TAPE_DECK_LAYOUT_SETTINGS -> NowPlayingLayout.TAPE_DECK
             SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS -> NowPlayingLayout.GIRADISCHI
             SettingsChoiceKind.AURALIS_LAYOUT_SETTINGS -> NowPlayingLayout.AURALIS
+            SettingsChoiceKind.TELEVISORE_LAYOUT_SETTINGS -> NowPlayingLayout.TELEVISORE
             else -> layout
         },
         onApply = {
@@ -757,6 +762,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
                         NowPlayingLayout.TAPE_DECK -> tapeDeckHide = hidden
                         NowPlayingLayout.GIRADISCHI -> AppSettings.setGiradischiPrefs(giradischi.copy(hideVolume = hidden))
                         NowPlayingLayout.AURALIS -> AppSettings.setAuralisPrefs(auralis.copy(hideVolume = hidden))
+                        NowPlayingLayout.TELEVISORE -> AppSettings.setTelevisorePrefs(televisore.copy(hideVolume = hidden))
                     }
                 }
                 SettingsRow(
@@ -826,6 +832,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
                         onClick = { AppSettings.setAuralisPrefs(auralis.copy(calm = !auralis.calm)) },
                     )
                 }
+                if (skin == NowPlayingLayout.TELEVISORE) TelevisoreSettingsRows()
                 if (skin == NowPlayingLayout.POSTER) {
                     SettingsRow(
                         icon = SfIcons.GraphicEq,
@@ -981,4 +988,54 @@ private fun androidx.compose.foundation.layout.ColumnScope.TapeDeckAppearancePag
         availableHeight = windowHeight,
         bottomContentPadding = bottomClearance,
     )
+}
+
+/** The Televisore's own options, and how it works, in plain words. */
+@Composable
+private fun TelevisoreSettingsRows() {
+    val prefs by AppSettings.televisorePrefs.collectAsStateWithLifecycle()
+    com.music.bitchord.premium.PremiumAccountRow(com.music.bitchord.premium.PremiumProduct.TELEVISORE)
+    SettingsRow(
+        icon = SfIcons.GraphicEq,
+        title = "Meno animazioni",
+        subtitle = "Niente interferenze all'accensione, l'altoparlante resta spento",
+        trailing = { IosSwitch(checked = prefs.calm, onCheckedChange = { AppSettings.setTelevisorePrefs(prefs.copy(calm = it)) }) },
+        onClick = { AppSettings.setTelevisorePrefs(prefs.copy(calm = !prefs.calm)) },
+    )
+    SettingsRow(
+        icon = SfIcons.Appearance,
+        title = "Righe del tubo catodico",
+        subtitle = "Righe sottili sullo schermo, come sui vecchi televisori",
+        trailing = { IosSwitch(checked = prefs.scanlines, onCheckedChange = { AppSettings.setTelevisorePrefs(prefs.copy(scanlines = it)) }) },
+        onClick = { AppSettings.setTelevisorePrefs(prefs.copy(scanlines = !prefs.scanlines)) },
+    )
+    SettingsRow(
+        icon = SfIcons.Appearance,
+        title = "Bianco e nero",
+        subtitle = "Video e copertine senza colori",
+        trailing = { IosSwitch(checked = prefs.blackWhite, onCheckedChange = { AppSettings.setTelevisorePrefs(prefs.copy(blackWhite = it)) }) },
+        onClick = { AppSettings.setTelevisorePrefs(prefs.copy(blackWhite = !prefs.blackWhite)) },
+    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = ROW_INSET, vertical = 12.dp)) {
+        Text(
+            "Come funziona",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        listOf(
+            "Se il brano ha un video musicale, lo vedi dentro lo schermo. Altrimenti compare la copertina.",
+            "Tieni premuto lo schermo per mettere un tuo video del telefono, per questo brano o per tutti i brani. Il tuo video è muto: senti solo la canzone.",
+            "Il tuo video parte con la canzone e finisce con lei: se è più corto ricomincia, se è più lungo si ferma a fine brano. Si ferma anche con la pausa.",
+            "A fine brano lo schermo si spegne come nei vecchi televisori. Al brano successivo si riaccende con qualche secondo di interferenze, come una TV che si scalda.",
+            "Per togliere il tuo video tieni premuto lo schermo e scegli di toglierlo.",
+            "Manopola in alto: brano successivo. Manopola in basso: equalizzatore. Interruttore: play e pausa.",
+        ).forEach { line ->
+            Text(
+                line,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
 }
