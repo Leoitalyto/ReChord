@@ -100,7 +100,7 @@ fun tvPlayerLayoutSummary(
     tapeDeckReelsLevel: Boolean = false,
 ): String = when (layout) {
     NowPlayingLayout.DEFAULT -> "Default"
-    NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI -> if (fullDisc) "Vinyl · Full Disc" else "Vinyl · Cropped"
+    NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI, NowPlayingLayout.AURALIS -> if (fullDisc) "Vinyl · Full Disc" else "Vinyl · Cropped"
     NowPlayingLayout.POSTER -> "Poster"
     NowPlayingLayout.TAPE_DECK -> when {
         !tapeDeckWholeReels -> "Tape deck · Cropped"

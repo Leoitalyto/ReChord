@@ -3,7 +3,7 @@ package com.music.bitchord.premium
 /** What the server says about an account. */
 enum class PremiumStatus { EXEMPT, PAID, LOCKED, DEVICE_LIMIT }
 
-/** Pure rules for the Giradischi unlock, kept apart so they can be unit tested. */
+/** Pure rules for the paid layouts, kept apart so they can be unit tested. */
 object PremiumPolicy {
 
     /** How long the last good answer holds without reaching the server. */
@@ -25,6 +25,25 @@ object PremiumPolicy {
         "device_limit" -> PremiumStatus.DEVICE_LIMIT
         else -> null
     }
+
+    /**
+     * Each product's status in a server answer. [access] is the top-level
+     * field, the Giradischi's; [productAccess] reads `products.<id>.access`
+     * and gives null when the server is older than per-product answers, in
+     * which case only the Giradischi is known and the others stay locked.
+     * Null when the answer has no usable status at all.
+     */
+    fun parseProducts(access: String?, productAccess: (String) -> String?): Map<PremiumProduct, PremiumStatus>? {
+        val legacy = parse(access) ?: return null
+        return PremiumProduct.entries.associateWith { product ->
+            parse(productAccess(product.id))
+                ?: if (product == PremiumProduct.GIRADISCHI) legacy else PremiumStatus.LOCKED
+        }
+    }
+
+    /** The products [statuses] unlock. */
+    fun unlockedProducts(statuses: Map<PremiumProduct, PremiumStatus?>): Set<PremiumProduct> =
+        statuses.filterValues(::unlocks).keys
 
     fun unlocks(status: PremiumStatus?): Boolean =
         status == PremiumStatus.EXEMPT || status == PremiumStatus.PAID

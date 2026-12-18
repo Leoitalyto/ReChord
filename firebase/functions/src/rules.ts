@@ -1,5 +1,5 @@
 /**
- * Pure rules for the Giradischi unlock. No Firebase or network here, so
+ * Pure rules for the paid layouts (Giradischi, Auralis). No Firebase or network here, so
  * every decision can be tested on its own (see rules.test.ts).
  */
 
@@ -12,6 +12,53 @@ export const MAX_DEVICES = 2;
 export const ALLOWED_PACKAGES = ["com.music.rechord", "com.rechord.preview"] as const;
 
 export type Access = "exempt" | "paid" | "locked" | "device_limit";
+
+/**
+ * Every paid layout, each unlocked on its own. "giradischi" came first: its
+ * payments and entitlements from before products existed carry no product.
+ */
+export const PRODUCTS = ["giradischi", "auralis"] as const;
+export type Product = typeof PRODUCTS[number];
+export const DEFAULT_PRODUCT: Product = "giradischi";
+
+export const PRODUCT_TITLES: Record<Product, string> = {
+  giradischi: "Giradischi",
+  auralis: "Auralis",
+};
+
+/** The product an app asks for; older apps send none and mean the Giradischi. */
+export function validProduct(value: unknown): Product {
+  return (PRODUCTS as readonly string[]).includes(value as string) ? (value as Product) : DEFAULT_PRODUCT;
+}
+
+/**
+ * The entitlement status of one product in an `entitlements/{uid}` document.
+ * The Giradischi also reads the document's top-level `status`, written before
+ * products existed.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function entitlementStatusFor(doc: any, product: Product): string | undefined {
+  const own = doc?.products?.[product]?.status;
+  if (typeof own === "string") return own;
+  if (product === DEFAULT_PRODUCT && typeof doc?.status === "string") return doc.status;
+  return undefined;
+}
+
+/** PayPal `custom_id` for an order: the uid, then the product after a "|". */
+export function customIdFor(uid: string, product: Product): string {
+  return product === DEFAULT_PRODUCT ? uid : `${uid}|${product}`;
+}
+
+/** Splits a `custom_id`; a bare uid is a Giradischi order from before products. */
+export function parseCustomId(value: unknown): { uid: string; product: Product } | null {
+  if (typeof value !== "string" || value.length === 0) return null;
+  const bar = value.indexOf("|");
+  if (bar < 0) return { uid: value, product: DEFAULT_PRODUCT };
+  const uid = value.slice(0, bar);
+  const product = value.slice(bar + 1);
+  if (!uid || !(PRODUCTS as readonly string[]).includes(product)) return null;
+  return { uid, product: product as Product };
+}
 
 export function normalizeEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -78,13 +125,15 @@ export interface CaptureCheck {
 
 /**
  * Checks a PayPal order (Orders v2 JSON) after capture: it must belong to
- * [uid], be fully captured, and be exactly the Giradischi price.
+ * [uid] and [product], be fully captured, and be exactly the price.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function checkCapturedOrder(order: any, uid: string): CaptureCheck {
+export function checkCapturedOrder(order: any, uid: string, product: Product = DEFAULT_PRODUCT): CaptureCheck {
   const unit = order?.purchase_units?.[0];
   if (!unit) return { ok: false, pending: false, reason: "no_unit" };
-  if (unit.custom_id !== uid) return { ok: false, pending: false, reason: "wrong_user" };
+  const owner = parseCustomId(unit.custom_id);
+  if (owner?.uid !== uid) return { ok: false, pending: false, reason: "wrong_user" };
+  if (owner.product !== product) return { ok: false, pending: false, reason: "wrong_product" };
   const capture = unit.payments?.captures?.[0];
   if (!capture) return { ok: false, pending: order?.status === "APPROVED", reason: "no_capture" };
   const amount = capture.amount ?? unit.amount;

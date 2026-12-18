@@ -322,7 +322,7 @@ fun TvNowPlayingScreen(
                 onSeek = { mediaController?.seekTo(it) },
                 modifier = Modifier.graphicsLayer { alpha = dim },
             )
-            NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI -> TvVinylNowPlayingStage(
+            NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI, NowPlayingLayout.AURALIS -> TvVinylNowPlayingStage(
                 song = song,
                 isPlaying = isPlaying,
                 position = position,

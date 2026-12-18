@@ -261,6 +261,18 @@ internal fun AlternateNowPlaying(
     artPx: Int = ART_PX,
     posterCanvas: CanvasArtwork? = null,
 ) {
+    if (layout == NowPlayingLayout.AURALIS) {
+        AuralisNowPlaying(
+            song = song, durationMs = durationMs, artwork = artwork, isPlaying = isPlaying, liked = liked,
+            previousEnabled = previousEnabled, nextEnabled = nextEnabled, canSeek = canSeek, shown = shown,
+            onScrub = onScrub, onScrubFinished = onScrubFinished, onFavorite = onFavorite,
+            onPrevious = onPrevious, onPlayPause = onPlayPause, onNext = onNext, onMenu = onMenu,
+            onOpenPicker = onOpenPicker, pane = pane, lyricsPane = lyricsPane, queuePane = queuePane,
+            lyrics = lyrics, volume = volume, quality = quality, actions = actions, landscape = landscape,
+            onToggleRotate = onToggleRotate, reduceAnimation = reduceAnimation, modifier = modifier, preview = preview,
+        )
+        return
+    }
     if (layout == NowPlayingLayout.GIRADISCHI) {
         GiradischiNowPlaying(
             song = song, durationMs = durationMs, artwork = artwork, isPlaying = isPlaying, liked = liked,

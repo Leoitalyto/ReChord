@@ -487,6 +487,7 @@ fun SettingsChoicePage(
             SettingsChoiceKind.POSTER_LAYOUT_SETTINGS,
             SettingsChoiceKind.TAPE_DECK_LAYOUT_SETTINGS,
             SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS,
+            SettingsChoiceKind.AURALIS_LAYOUT_SETTINGS,
         )
         )
     val pageScroll = rememberScrollState()
@@ -616,7 +617,8 @@ fun SettingsChoicePage(
             SettingsChoiceKind.VINYL_LAYOUT_SETTINGS,
             SettingsChoiceKind.POSTER_LAYOUT_SETTINGS,
             SettingsChoiceKind.TAPE_DECK_LAYOUT_SETTINGS,
-            SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS -> NowPlayingLayoutChoiceSection(
+            SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS,
+            SettingsChoiceKind.AURALIS_LAYOUT_SETTINGS -> NowPlayingLayoutChoiceSection(
                 choice = choice,
                 fixedPage = fixedPage,
                 localOnly = localOnly,
@@ -697,6 +699,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
     val posterAnimatedArtwork by AppSettings.posterAnimatedArtwork.collectAsStateWithLifecycle()
     val vinylLandscapeFullDisc by AppSettings.vinylLandscapeFullDisc.collectAsStateWithLifecycle()
     val giradischi by AppSettings.giradischiPrefs.collectAsStateWithLifecycle()
+    val auralis by AppSettings.auralisPrefs.collectAsStateWithLifecycle()
     val hideVolume: (NowPlayingLayout) -> Boolean = { skin ->
         when (skin) {
             NowPlayingLayout.DEFAULT -> defaultHide
@@ -704,6 +707,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
             NowPlayingLayout.POSTER -> posterHide
             NowPlayingLayout.TAPE_DECK -> tapeDeckHide
             NowPlayingLayout.GIRADISCHI -> giradischi.hideVolume
+            NowPlayingLayout.AURALIS -> auralis.hideVolume
         }
     }
     NowPlayingLayoutPicker(
@@ -714,6 +718,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
             SettingsChoiceKind.POSTER_LAYOUT_SETTINGS -> NowPlayingLayout.POSTER
             SettingsChoiceKind.TAPE_DECK_LAYOUT_SETTINGS -> NowPlayingLayout.TAPE_DECK
             SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS -> NowPlayingLayout.GIRADISCHI
+            SettingsChoiceKind.AURALIS_LAYOUT_SETTINGS -> NowPlayingLayout.AURALIS
             else -> layout
         },
         onApply = {
@@ -751,6 +756,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
                         NowPlayingLayout.POSTER -> posterHide = hidden
                         NowPlayingLayout.TAPE_DECK -> tapeDeckHide = hidden
                         NowPlayingLayout.GIRADISCHI -> AppSettings.setGiradischiPrefs(giradischi.copy(hideVolume = hidden))
+                        NowPlayingLayout.AURALIS -> AppSettings.setAuralisPrefs(auralis.copy(hideVolume = hidden))
                     }
                 }
                 SettingsRow(
@@ -770,7 +776,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
                 }
                 if (skin == NowPlayingLayout.TAPE_DECK) TapeDeckWholeReelsRow()
                 if (skin == NowPlayingLayout.GIRADISCHI) {
-                    com.music.bitchord.premium.GiradischiAccountRow()
+                    com.music.bitchord.premium.PremiumAccountRow(com.music.bitchord.premium.PremiumProduct.GIRADISCHI)
                     val labelNames = listOf("Copertina del brano", "Colore della copertina", "Etichetta classica")
                     SettingsRow(
                         icon = SfIcons.Album,
@@ -808,6 +814,16 @@ private fun androidx.compose.foundation.layout.ColumnScope.NowPlayingLayoutChoic
                         subtitle = "Il disco resta fermo e il braccio si sposta subito",
                         trailing = { IosSwitch(checked = giradischi.calm, onCheckedChange = { AppSettings.setGiradischiPrefs(giradischi.copy(calm = it)) }) },
                         onClick = { AppSettings.setGiradischiPrefs(giradischi.copy(calm = !giradischi.calm)) },
+                    )
+                }
+                if (skin == NowPlayingLayout.AURALIS) {
+                    com.music.bitchord.premium.PremiumAccountRow(com.music.bitchord.premium.PremiumProduct.AURALIS)
+                    SettingsRow(
+                        icon = SfIcons.GraphicEq,
+                        title = "Meno animazioni",
+                        subtitle = "Barre, valvole e bobine si muovono più piano",
+                        trailing = { IosSwitch(checked = auralis.calm, onCheckedChange = { AppSettings.setAuralisPrefs(auralis.copy(calm = it)) }) },
+                        onClick = { AppSettings.setAuralisPrefs(auralis.copy(calm = !auralis.calm)) },
                     )
                 }
                 if (skin == NowPlayingLayout.POSTER) {

@@ -31,15 +31,18 @@ import org.json.JSONObject
 data class PremiumUiState(
     val configured: Boolean = false,
     val email: String? = null,
-    val status: PremiumStatus? = null,
+    /** Each paid layout's status for the signed-in account; empty when signed out. */
+    val statuses: Map<PremiumProduct, PremiumStatus> = emptyMap(),
     val admin: Boolean = false,
     val busy: Boolean = false,
     val message: String? = null,
-)
+) {
+    fun status(product: PremiumProduct): PremiumStatus? = statuses[product]
+}
 
 /**
- * Google sign-in, the 5 € PayPal unlock and the install register for the
- * Giradischi layout. Feeds [PremiumGate]; the decision itself is the
+ * Google sign-in, the 5 € PayPal unlock of each paid layout ([PremiumProduct])
+ * and the install register. Feeds [PremiumGate]; the decision itself is the
  * server's (firebase/functions), cached for [PremiumPolicy.OFFLINE_GRACE_MS].
  */
 object PremiumAccess {
@@ -50,6 +53,7 @@ object PremiumAccess {
 
     private const val KEY_INSTALL_ID = "install_id"
     private const val KEY_INSTALL_PING = "install_ping"
+    /** The Giradischi's status keeps the key it had before Auralis. */
     private const val KEY_STATUS = "status"
     private const val KEY_CHECKED_AT = "checked_at"
     private const val KEY_UID = "uid"
@@ -57,7 +61,28 @@ object PremiumAccess {
     private const val KEY_ADMIN = "admin"
     private const val KEY_PENDING_ORDER = "pending_order"
     private const val KEY_PENDING_AT = "pending_at"
+    private const val KEY_PENDING_PRODUCT = "pending_product"
     private const val KEY_REFRESH = "refresh_token"
+
+    private fun statusKey(product: PremiumProduct): String =
+        if (product == PremiumProduct.GIRADISCHI) KEY_STATUS else "${KEY_STATUS}_${product.id}"
+
+    private fun savedStatuses(): Map<PremiumProduct, PremiumStatus> = PremiumProduct.entries
+        .mapNotNull { product -> PremiumPolicy.parse(prefs.getString(statusKey(product), null))?.let { product to it } }
+        .toMap()
+
+    /** What the saved answer unlocks right now, within its grace period. */
+    private fun cachedUnlocked(configured: Boolean): Set<PremiumProduct> {
+        val signedIn = prefs.getString(KEY_UID, null) != null
+        val checkedAt = prefs.getLong(KEY_CHECKED_AT, 0L)
+        val now = System.currentTimeMillis()
+        return savedStatuses().filter { (_, status) ->
+            PremiumPolicy.cachedUnlock(configured, signedIn, status, checkedAt, now)
+        }.keys
+    }
+
+    private fun pendingProduct(): PremiumProduct =
+        PremiumProduct.fromId(prefs.getString(KEY_PENDING_PRODUCT, null)) ?: PremiumProduct.GIRADISCHI
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
@@ -78,18 +103,15 @@ object PremiumAccess {
         prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         rest = FirebaseRest(appContext)
         val configured = rest.configured
-        val status = PremiumPolicy.parse(prefs.getString(KEY_STATUS, null))
         val email = prefs.getString(KEY_EMAIL, null)
         val signedIn = prefs.getString(KEY_UID, null) != null
         _state.value = PremiumUiState(
             configured = configured,
             email = email,
-            status = if (signedIn) status else null,
+            statuses = if (signedIn) savedStatuses() else emptyMap(),
             admin = signedIn && prefs.getBoolean(KEY_ADMIN, false),
         )
-        PremiumGate.setUnlocked(
-            PremiumPolicy.cachedUnlock(configured, signedIn, status, prefs.getLong(KEY_CHECKED_AT, 0L), System.currentTimeMillis()),
-        )
+        PremiumGate.setUnlocked(cachedUnlocked(configured))
         if (!configured) return
         scope.launch {
             pingInstall()
@@ -144,26 +166,30 @@ object PremiumAccess {
     }
 
     private fun applyServerAnswer(result: JSONObject) {
-        val status = PremiumPolicy.parse(result.optString("access")) ?: return
+        val products = result.optJSONObject("products")
+        val statuses = PremiumPolicy.parseProducts(result.optString("access")) { id ->
+            products?.optJSONObject(id)?.optString("access")?.takeIf { it.isNotEmpty() }
+        } ?: return
         val admin = result.optBoolean("admin", false)
-        prefs.edit()
-            .putString(KEY_STATUS, status.name.lowercase())
+        val edit = prefs.edit()
             .putLong(KEY_CHECKED_AT, System.currentTimeMillis())
             .putBoolean(KEY_ADMIN, admin)
-            .apply()
-        _state.update { it.copy(status = status, admin = admin) }
-        PremiumGate.setUnlocked(PremiumPolicy.unlocks(status))
+        statuses.forEach { (product, status) -> edit.putString(statusKey(product), status.name.lowercase()) }
+        edit.apply()
+        _state.update { it.copy(statuses = statuses, admin = admin) }
+        PremiumGate.setUnlocked(PremiumPolicy.unlockedProducts(statuses))
     }
 
     private fun clearSession() {
         tokens = null
         secure()?.edit()?.clear()?.apply()
-        prefs.edit()
-            .remove(KEY_STATUS).remove(KEY_CHECKED_AT).remove(KEY_UID).remove(KEY_EMAIL)
-            .remove(KEY_ADMIN).remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT)
-            .apply()
-        _state.update { it.copy(email = null, status = null, admin = false) }
-        PremiumGate.setUnlocked(false)
+        val edit = prefs.edit()
+            .remove(KEY_CHECKED_AT).remove(KEY_UID).remove(KEY_EMAIL)
+            .remove(KEY_ADMIN).remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).remove(KEY_PENDING_PRODUCT)
+        PremiumProduct.entries.forEach { edit.remove(statusKey(it)) }
+        edit.apply()
+        _state.update { it.copy(email = null, statuses = emptyMap(), admin = false) }
+        PremiumGate.setUnlocked(emptySet())
     }
 
     /**
@@ -186,11 +212,7 @@ object PremiumAccess {
         } catch (e: Exception) {
             Log.w(TAG, "entitlement check failed: ${e.message}")
             // Keep the cached answer until the grace period runs out.
-            val status = PremiumPolicy.parse(prefs.getString(KEY_STATUS, null))
-            PremiumGate.setUnlocked(
-                PremiumPolicy.cachedUnlock(true, prefs.getString(KEY_UID, null) != null, status,
-                    prefs.getLong(KEY_CHECKED_AT, 0L), System.currentTimeMillis()),
-            )
+            PremiumGate.setUnlocked(cachedUnlocked(true))
         }
     }
 
@@ -238,16 +260,24 @@ object PremiumAccess {
 
     // ------------------------------------------------------------ PayPal
 
-    fun startPayment(activity: Activity) {
+    fun startPayment(activity: Activity, product: PremiumProduct) {
         if (!ready) return
         scope.launch {
             setBusy(true, null)
             mutex.withLock {
                 try {
                     val token = idToken() ?: return@withLock setBusy(false, "Accedi prima con Google.")
-                    val order = rest.call("createPaypalOrder", JSONObject().put("package", appContext.packageName), token)
+                    val order = rest.call(
+                        "createPaypalOrder",
+                        JSONObject().put("package", appContext.packageName).put("product", product.id),
+                        token,
+                    )
                     val orderId = order.getString("orderId")
-                    prefs.edit().putString(KEY_PENDING_ORDER, orderId).putLong(KEY_PENDING_AT, System.currentTimeMillis()).apply()
+                    prefs.edit()
+                        .putString(KEY_PENDING_ORDER, orderId)
+                        .putLong(KEY_PENDING_AT, System.currentTimeMillis())
+                        .putString(KEY_PENDING_PRODUCT, product.id)
+                        .apply()
                     val url = order.getString("approveUrl")
                     withContext(Dispatchers.Main) {
                         try {
@@ -277,15 +307,21 @@ object PremiumAccess {
         if (!ready) return
         val pending = prefs.getString(KEY_PENDING_ORDER, null)
         if (!approved) {
-            if (pending == orderId) prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).apply()
+            if (pending == orderId) prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).remove(KEY_PENDING_PRODUCT).apply()
             return
         }
-        if (pending != orderId) prefs.edit().putString(KEY_PENDING_ORDER, orderId).putLong(KEY_PENDING_AT, System.currentTimeMillis()).apply()
-        PremiumGate.requestUnlock()
+        // An order id from a return link without one saved here: the server
+        // knows its product from the order and unlocks the right one anyway.
+        if (pending != orderId) {
+            prefs.edit().putString(KEY_PENDING_ORDER, orderId).putLong(KEY_PENDING_AT, System.currentTimeMillis())
+                .remove(KEY_PENDING_PRODUCT).apply()
+        }
+        val product = pendingProduct()
+        PremiumGate.requestUnlock(product)
         scope.launch {
             setBusy(true, null)
             refresh(force = true)
-            val status = _state.value.status
+            val status = _state.value.status(product)
             setBusy(false, if (PremiumPolicy.unlocks(status)) null else _state.value.message)
         }
     }
@@ -294,26 +330,26 @@ object PremiumAccess {
     private fun capturePendingLocked(token: String) {
         val orderId = prefs.getString(KEY_PENDING_ORDER, null) ?: return
         if (PremiumPolicy.due(prefs.getLong(KEY_PENDING_AT, 0L), System.currentTimeMillis(), PremiumPolicy.PENDING_ORDER_TTL_MS)) {
-            prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).apply()
+            prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).remove(KEY_PENDING_PRODUCT).apply()
             return
         }
         val result = try {
             rest.call("capturePaypalOrder", JSONObject().put("orderId", orderId).put("installId", installId()), token)
         } catch (e: CallableException) {
             if (e.status == "NOT_FOUND" || e.status == "PERMISSION_DENIED" || e.status == "INVALID_ARGUMENT") {
-                prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).apply()
+                prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).remove(KEY_PENDING_PRODUCT).apply()
             }
             return
         }
         when (result.optString("result")) {
             "paid" -> {
-                prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).apply()
+                prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).remove(KEY_PENDING_PRODUCT).apply()
                 _state.update { it.copy(message = null) }
             }
             "pending" -> _state.update { it.copy(message = "PayPal sta ancora verificando il pagamento. Lo sblocco arriva da solo appena è confermato.") }
             "declined" -> _state.update { it.copy(message = "PayPal ha rifiutato il pagamento. Prova con un altro metodo.") }
             "failed" -> {
-                prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).apply()
+                prefs.edit().remove(KEY_PENDING_ORDER).remove(KEY_PENDING_AT).remove(KEY_PENDING_PRODUCT).apply()
                 _state.update { it.copy(message = "Pagamento non completato.") }
             }
             // "waiting": not approved yet; kept until it is or the order expires.
@@ -359,15 +395,19 @@ object PremiumAccess {
                     val token = idToken() ?: throw IOException("signed out")
                     val result = rest.call("exportRegistry", JSONObject(), token)
                     val dir = File(appContext.cacheDir, "shared").apply { mkdirs() }
-                    val file = File(dir, "registro-giradischi.csv")
+                    val file = File(dir, "registro-layout.csv")
                     file.writeText("\uFEFF" + result.optString("csv"), Charsets.UTF_8)
                     val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
                     val share = Intent(Intent.ACTION_SEND)
                         .setType("text/csv")
                         .putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    withContext(Dispatchers.Main) { activity.startActivity(Intent.createChooser(share, "Registro Giradischi")) }
-                    setBusy(false, "Installazioni: ${result.optInt("installs")} · Account: ${result.optInt("accounts")} · Pagati: ${result.optInt("paid")}")
+                    withContext(Dispatchers.Main) { activity.startActivity(Intent.createChooser(share, "Registro layout")) }
+                    val byProduct = result.optJSONObject("paidByProduct")
+                    val paid = if (byProduct == null) "${result.optInt("paid")}" else {
+                        PremiumProduct.entries.joinToString(" · ") { "${it.title} ${byProduct.optInt(it.id)}" }
+                    }
+                    setBusy(false, "Installazioni: ${result.optInt("installs")} · Account: ${result.optInt("accounts")} · Pagati: $paid")
                 } catch (e: Exception) {
                     Log.w(TAG, "export failed: ${e.message}")
                     setBusy(false, "Registro non disponibile. Riprova tra poco.")

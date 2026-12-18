@@ -286,7 +286,7 @@ fun TvPlayerLayoutDialog(onDismiss: () -> Unit) {
                     }
                 }
 
-                NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI -> {
+                NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI, NowPlayingLayout.AURALIS -> {
                     item(key = "vinyl_framing") {
                         TvListRow(
                             title = "Disc Framing",
@@ -559,7 +559,7 @@ private fun LayoutPreviewCard(
                         }
                     }
 
-                    NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI -> {
+                    NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI, NowPlayingLayout.AURALIS -> {
                         val radius = if (vinylFullDisc) h * 0.36f else h * 0.46f
                         val center = Offset(if (vinylFullDisc) w * 0.27f else w * 0.12f, h * 0.52f)
                         drawCircle(Color(0xFF0A0A0D), radius = radius, center = center)

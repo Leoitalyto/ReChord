@@ -50,15 +50,15 @@ private tailrec fun Context.activity(): Activity? = when (this) {
 }
 
 /**
- * Shown whenever something asks [PremiumGate.requestUnlock]: choosing the
- * Giradischi layout or its full-disc cover while locked, or the account row
- * in the Giradischi options. Placed once, beside the app's root content.
+ * Shown whenever something asks [PremiumGate.requestUnlock]: choosing a paid
+ * layout (or the Giradischi's full-disc cover) while locked, or the account
+ * row in that layout's options. Placed once, beside the app's root content.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PremiumUnlockHost() {
     val requested by PremiumGate.unlockRequested.collectAsStateWithLifecycle()
-    if (!requested) return
+    val product = requested ?: return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = {
@@ -67,14 +67,26 @@ fun PremiumUnlockHost() {
         },
         sheetState = sheetState,
     ) {
-        UnlockContent()
+        UnlockContent(product)
     }
 }
 
+private fun PremiumProduct.headline(unlocked: Boolean): String = when (this) {
+    PremiumProduct.GIRADISCHI -> if (unlocked) "Giradischi sbloccato" else "Sblocca il Giradischi"
+    PremiumProduct.AURALIS -> if (unlocked) "Auralis sbloccato" else "Sblocca Auralis"
+}
+
+private fun PremiumProduct.offer(): String = when (this) {
+    PremiumProduct.GIRADISCHI ->
+        "Il layout Giradischi e «Copertina su tutto il disco» si sbloccano con un'offerta di 5 €, una volta per sempre."
+    PremiumProduct.AURALIS -> "Il layout Auralis si sblocca con un'offerta di 5 €, una volta per sempre."
+}
+
 @Composable
-private fun UnlockContent() {
+private fun UnlockContent(product: PremiumProduct) {
     val state by PremiumAccess.state.collectAsStateWithLifecycle()
-    val unlocked by PremiumGate.unlocked.collectAsStateWithLifecycle()
+    val unlockedSet by PremiumGate.unlocked.collectAsStateWithLifecycle()
+    val unlocked = product in unlockedSet
     val activity = LocalContext.current.activity()
     Column(
         Modifier
@@ -87,12 +99,12 @@ private fun UnlockContent() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            if (unlocked) "Giradischi sbloccato" else "Sblocca il Giradischi",
+            product.headline(unlocked),
             style = MaterialTheme.typography.headlineSmall,
         )
         if (!unlocked) {
             Text(
-                "Il layout Giradischi e «Copertina su tutto il disco» si sbloccano con un'offerta di 5 €, una volta per sempre.",
+                product.offer(),
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
@@ -112,12 +124,12 @@ private fun UnlockContent() {
             }
             else -> {
                 Text("Account: ${state.email}", style = MaterialTheme.typography.bodyMedium)
-                when (state.status) {
+                when (state.status(product)) {
                     PremiumStatus.EXEMPT -> Text("Il tuo account è abilitato senza pagamento.")
                     PremiumStatus.PAID -> Text("Grazie per l'offerta!")
                     PremiumStatus.DEVICE_LIMIT -> Text("Questo account è già usato su 2 telefoni. Chiedi allo sviluppatore di liberarne uno.")
                     else -> Button(
-                        onClick = { activity?.let(PremiumAccess::startPayment) },
+                        onClick = { activity?.let { PremiumAccess.startPayment(it, product) } },
                         enabled = !state.busy && activity != null,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Paga 5 € con PayPal") }
@@ -168,14 +180,14 @@ private fun OwnerTools(activity: Activity, busy: Boolean) {
     }
 }
 
-/** The account row in the Giradischi options; opens the sheet above. */
+/** The account row in a paid layout's options; opens the sheet above. */
 @Composable
-internal fun GiradischiAccountRow() {
+internal fun PremiumAccountRow(product: PremiumProduct) {
     val state by PremiumAccess.state.collectAsStateWithLifecycle()
     SettingsRow(
         icon = SfIcons.Lock,
-        title = "Account Giradischi",
+        title = "Account ${product.title}",
         subtitle = state.email ?: "Accedi con Google",
-        onClick = PremiumGate::requestUnlock,
+        onClick = { PremiumGate.requestUnlock(product) },
     )
 }

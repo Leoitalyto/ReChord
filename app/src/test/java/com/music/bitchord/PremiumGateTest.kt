@@ -5,6 +5,7 @@ import com.music.bitchord.data.settings.NowPlayingLayout
 import com.music.bitchord.premium.PaypalReturnLink
 import com.music.bitchord.premium.PremiumGate
 import com.music.bitchord.premium.PremiumPolicy
+import com.music.bitchord.premium.PremiumProduct
 import com.music.bitchord.premium.PremiumStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,20 +15,56 @@ import org.junit.Test
 
 class PremiumGateTest {
 
+    private val none = emptySet<PremiumProduct>()
+    private val giradischi = setOf(PremiumProduct.GIRADISCHI)
+    private val auralis = setOf(PremiumProduct.AURALIS)
+
     @Test
-    fun `locked Giradischi falls back to the default layout`() {
-        assertEquals(NowPlayingLayout.DEFAULT, PremiumGate.effectiveLayout(NowPlayingLayout.GIRADISCHI, unlocked = false))
-        assertEquals(NowPlayingLayout.GIRADISCHI, PremiumGate.effectiveLayout(NowPlayingLayout.GIRADISCHI, unlocked = true))
-        NowPlayingLayout.entries.filter { it != NowPlayingLayout.GIRADISCHI }.forEach {
-            assertEquals(it, PremiumGate.effectiveLayout(it, unlocked = false))
+    fun `locked paid layouts fall back to the default layout`() {
+        assertEquals(NowPlayingLayout.DEFAULT, PremiumGate.effectiveLayout(NowPlayingLayout.GIRADISCHI, none))
+        assertEquals(NowPlayingLayout.GIRADISCHI, PremiumGate.effectiveLayout(NowPlayingLayout.GIRADISCHI, giradischi))
+        assertEquals(NowPlayingLayout.DEFAULT, PremiumGate.effectiveLayout(NowPlayingLayout.AURALIS, none))
+        assertEquals(NowPlayingLayout.AURALIS, PremiumGate.effectiveLayout(NowPlayingLayout.AURALIS, auralis))
+        NowPlayingLayout.entries.filter { PremiumProduct.forLayout(it) == null }.forEach {
+            assertEquals(it, PremiumGate.effectiveLayout(it, none))
         }
     }
 
     @Test
-    fun `full disc cover stays off until unlocked and other options are kept`() {
+    fun `each layout is paid on its own`() {
+        assertEquals(NowPlayingLayout.DEFAULT, PremiumGate.effectiveLayout(NowPlayingLayout.AURALIS, giradischi))
+        assertEquals(NowPlayingLayout.DEFAULT, PremiumGate.effectiveLayout(NowPlayingLayout.GIRADISCHI, auralis))
+        assertTrue(PremiumGate.isLocked(NowPlayingLayout.AURALIS, giradischi))
+        assertFalse(PremiumGate.isLocked(NowPlayingLayout.AURALIS, giradischi + auralis))
+    }
+
+    @Test
+    fun `full disc cover stays off until the Giradischi is unlocked and other options are kept`() {
         val chosen = GiradischiPrefs(rpm = 45, fullCover = true)
-        assertEquals(GiradischiPrefs(rpm = 45, fullCover = false), PremiumGate.effectiveGiradischi(chosen, unlocked = false))
-        assertEquals(chosen, PremiumGate.effectiveGiradischi(chosen, unlocked = true))
+        assertEquals(GiradischiPrefs(rpm = 45, fullCover = false), PremiumGate.effectiveGiradischi(chosen, none))
+        assertEquals(GiradischiPrefs(rpm = 45, fullCover = false), PremiumGate.effectiveGiradischi(chosen, auralis))
+        assertEquals(chosen, PremiumGate.effectiveGiradischi(chosen, giradischi))
+    }
+
+    @Test
+    fun `server answers per product, older servers only for the Giradischi`() {
+        val answer = mapOf("giradischi" to "locked", "auralis" to "paid")
+        assertEquals(
+            mapOf(PremiumProduct.GIRADISCHI to PremiumStatus.LOCKED, PremiumProduct.AURALIS to PremiumStatus.PAID),
+            PremiumPolicy.parseProducts("locked") { answer[it] },
+        )
+        assertEquals(
+            mapOf(PremiumProduct.GIRADISCHI to PremiumStatus.PAID, PremiumProduct.AURALIS to PremiumStatus.LOCKED),
+            PremiumPolicy.parseProducts("paid") { null },
+        )
+        assertNull(PremiumPolicy.parseProducts(null) { "paid" })
+        assertEquals(
+            setOf(PremiumProduct.AURALIS),
+            PremiumPolicy.unlockedProducts(mapOf(PremiumProduct.GIRADISCHI to PremiumStatus.DEVICE_LIMIT, PremiumProduct.AURALIS to PremiumStatus.EXEMPT)),
+        )
+        assertEquals(PremiumProduct.AURALIS, PremiumProduct.forLayout(NowPlayingLayout.AURALIS))
+        assertEquals(PremiumProduct.AURALIS, PremiumProduct.fromId("auralis"))
+        assertNull(PremiumProduct.fromId("other"))
     }
 
     @Test
