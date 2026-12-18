@@ -1,12 +1,13 @@
 import type { Track } from '@/data/music/types';
 
 /**
- * The three-tier queue's rules, as plain list edits: a port of
+ * The four-tier queue's rules, as plain list edits: a port of
  * shared/…/playback/QueueTimeline.kt and QueueSections.kt, so the web player
  * orders a queue exactly as the phone and the desktop do.
  *
+ * - **user**: tracks queued with "Play Next" (immediately after the current track).
  * - **context**: the album, playlist or one-off song the user started.
- * - **user**: tracks queued by hand ("Play Next", "Add to Queue").
+ * - **append**: tracks queued with "Add to Queue" (after context, ahead of AutoPlay).
  * - **autoplay**: the radio that plays on once the rest runs out.
  *
  * The Kotlin side has a QueueWindow as well. It feeds Media3 a bounded window
@@ -14,7 +15,11 @@ import type { Track } from '@/data/music/types';
  * a time, so the whole timeline is just this array.
  */
 
-export type QueueTier = 'context' | 'user' | 'autoplay';
+export type QueueTier = 'context' | 'user' | 'append' | 'autoplay';
+
+export function isManualQueueTier(tier: QueueTier): boolean {
+  return tier === 'user' || tier === 'append';
+}
 
 export type QueueSourceType = 'album' | 'playlist' | 'artist' | 'library' | 'search' | 'home' | 'radio' | 'queue' | 'other';
 
@@ -43,16 +48,16 @@ export function asEntry(track: Track, tier: QueueTier, source: QueueSource | nul
   return { entryId: entryId ?? newEntryId(), track, tier, source };
 }
 
-function upcomingUserQueue(timeline: readonly QueueEntry[], currentIndex: number): QueueEntry[] {
+function upcomingByTier(timeline: readonly QueueEntry[], currentIndex: number, tier: QueueTier): QueueEntry[] {
   if (currentIndex < 0 || currentIndex >= timeline.length) return [];
-  return timeline.slice(currentIndex + 1).filter((e) => e.tier === 'user');
+  return timeline.slice(currentIndex + 1).filter((e) => e.tier === tier);
 }
 
 /**
  * Starting an album, playlist or artist: [preceding context] + [selected] +
- * [the user's upcoming queue, kept] + [following context]. Playback starts at
- * the selected track; the preceding ones stay behind it, for Back and for
- * repeat-all to come round to.
+ * [upcoming Play Next] + [following context] + [upcoming Add to Queue].
+ * Playback starts at the selected track; the preceding ones stay behind it,
+ * for Back and for repeat-all to come round to.
  */
 export function buildContextQueue(
   current: readonly QueueEntry[],
@@ -62,35 +67,40 @@ export function buildContextQueue(
   source: QueueSource,
 ): { timeline: QueueEntry[]; startIndex: number } {
   if (!tracks.length) return { timeline: [], startIndex: 0 };
-  const kept = upcomingUserQueue(current, currentIndex);
+  const keptUser = upcomingByTier(current, currentIndex, 'user');
+  const keptAppend = upcomingByTier(current, currentIndex, 'append');
   const entries = tracks.map((t) => asEntry(t, 'context', source));
   const at = Math.min(Math.max(selectedIndex, 0), entries.length - 1);
   return {
-    timeline: [...entries.slice(0, at), entries[at]!, ...kept, ...entries.slice(at + 1)],
+    timeline: [...entries.slice(0, at), entries[at]!, ...keptUser, ...entries.slice(at + 1), ...keptAppend],
     startIndex: at,
   };
 }
 
-/** A one-off song (Search, Home, Explore): [the song] + [the user's upcoming queue, kept]. */
+/** A one-off song (Search, Home, Explore): [the song] + [Play Next] + [Add to Queue]. */
 export function buildOneOffQueue(
   current: readonly QueueEntry[],
   currentIndex: number,
   track: Track,
   source: QueueSource,
 ): QueueEntry[] {
-  return [asEntry(track, 'context', source), ...upcomingUserQueue(current, currentIndex)];
+  return [
+    asEntry(track, 'context', source),
+    ...upcomingByTier(current, currentIndex, 'user'),
+    ...upcomingByTier(current, currentIndex, 'append'),
+  ];
 }
 
 /**
- * Where hand-queued tracks go: "Play Next" at the head of the user queue
- * (straight after the current track), "Add to Queue" at its tail, ahead of
- * the context and AutoPlay.
+ * Where hand-queued tracks go:
+ * - "Play Next" (isNext = true) at the head of USER_QUEUE (straight after currentIndex).
+ * - "Add to Queue" (isNext = false) at the end of CONTEXT + APPEND_QUEUE, ahead of AutoPlay.
  */
 export function userQueueInsertionIndex(timeline: readonly QueueEntry[], currentIndex: number, isNext: boolean): number {
   if (!timeline.length) return 0;
   const start = Math.min(Math.max(currentIndex + 1, 0), timeline.length);
   if (isNext) return start;
-  for (let i = start; i < timeline.length; i++) if (timeline[i]!.tier !== 'user') return i;
+  for (let i = start; i < timeline.length; i++) if (timeline[i]!.tier === 'autoplay') return i;
   return timeline.length;
 }
 
@@ -128,6 +138,7 @@ export function computeJumpOrder(tiers: readonly QueueTier[], currentIndex: numb
       const crossedUser = between('user');
       if (!crossedUser.length) return { isPureSeek: true, order: identity, newIndex: targetIndex, promoteTarget: false };
       const bypassedContext = between('context');
+      const crossedAppend = between('append');
       const after = targetIndex + 1;
       const order = [
         ...history,
@@ -136,6 +147,8 @@ export function computeJumpOrder(tiers: readonly QueueTier[], currentIndex: numb
         ...crossedUser,
         ...where(after, 'user'),
         ...where(after, 'context'),
+        ...crossedAppend,
+        ...where(after, 'append'),
         ...where(after, 'autoplay'),
       ];
       return { isPureSeek: false, order, newIndex: history.length + bypassedContext.length, promoteTarget: false };
@@ -146,12 +159,34 @@ export function computeJumpOrder(tiers: readonly QueueTier[], currentIndex: numb
         targetIndex,
         ...where(targetIndex + 1, 'user'),
         ...where(currentIndex + 1, 'context'),
+        ...where(currentIndex + 1, 'append'),
         ...where(currentIndex + 1, 'autoplay'),
       ];
       return { isPureSeek: false, order, newIndex: history.length, promoteTarget: false };
     }
+    case 'append': {
+      const crossedManual = range(currentIndex + 1, targetIndex).filter((i) => isManualQueueTier(tiers[i]!));
+      if (!crossedManual.length) return { isPureSeek: true, order: identity, newIndex: targetIndex, promoteTarget: false };
+      const bypassedContext = between('context');
+      const after = targetIndex + 1;
+      const order = [
+        ...history,
+        ...bypassedContext,
+        targetIndex,
+        ...where(after, 'append'),
+        ...where(after, 'context'),
+        ...where(after, 'autoplay'),
+      ];
+      return { isPureSeek: false, order, newIndex: history.length + bypassedContext.length, promoteTarget: false };
+    }
     case 'autoplay': {
-      const order = [...history, targetIndex, ...where(currentIndex + 1, 'user'), ...where(targetIndex + 1, 'autoplay')];
+      const order = [
+        ...history,
+        targetIndex,
+        ...where(currentIndex + 1, 'user'),
+        ...where(currentIndex + 1, 'append'),
+        ...where(targetIndex + 1, 'autoplay'),
+      ];
       return { isPureSeek: false, order, newIndex: history.length, promoteTarget: true };
     }
     default:
@@ -184,8 +219,14 @@ export function applyJump(timeline: readonly QueueEntry[], currentIndex: number,
 }
 
 /** The upcoming hand-queued rows: what "Clear" removes. Context and AutoPlay stay. */
-export function upcomingUserQueueIndices(tiers: readonly QueueTier[], currentIndex: number): number[] {
-  return range(Math.max(currentIndex + 1, 0), tiers.length).filter((i) => tiers[i] === 'user');
+export function upcomingUserQueueIndices(
+  tiers: readonly QueueTier[],
+  currentIndex: number,
+  tier?: 'user' | 'append',
+): number[] {
+  return range(Math.max(currentIndex + 1, 0), tiers.length).filter((i) =>
+    tier ? tiers[i] === tier : isManualQueueTier(tiers[i]!),
+  );
 }
 
 /**
@@ -195,7 +236,7 @@ export function upcomingUserQueueIndices(tiers: readonly QueueTier[], currentInd
  */
 export function playedUserQueueIndices(tiers: readonly QueueTier[], currentIndex: number): number[] {
   if (currentIndex <= 0 || currentIndex >= tiers.length || tiers[currentIndex] !== 'context') return [];
-  return range(0, currentIndex).filter((i) => tiers[i] === 'user');
+  return range(0, currentIndex).filter((i) => isManualQueueTier(tiers[i]!));
 }
 
 export function shuffled<T>(items: readonly T[], random: () => number = Math.random): T[] {
@@ -225,11 +266,12 @@ export function shuffledStartingOrder(entries: readonly QueueEntry[], startIndex
     entries[at]!,
     ...rest.filter((e) => e.tier === 'user'),
     ...shuffled(rest.filter((e) => e.tier === 'context'), random),
+    ...rest.filter((e) => e.tier === 'append'),
     ...shuffled(rest.filter((e) => e.tier === 'autoplay'), random),
   ];
 }
 
-/** Shuffle applied to what is still to come, as a permutation of [upcoming]: the user queue never moves. */
+/** Shuffle applied to what is still to come, as a permutation of [upcoming]: manual queues never move. */
 export function shuffledUpcomingOrder(upcoming: readonly QueueTier[], random?: () => number): number[] {
   const of = (tier: QueueTier) => range(0, upcoming.length).filter((i) => upcoming[i] === tier);
   const context = of('context');
@@ -237,13 +279,14 @@ export function shuffledUpcomingOrder(upcoming: readonly QueueTier[], random?: (
   return [
     ...of('user'),
     ...avoidIdentityShuffle(context, shuffled(context, random)),
+    ...of('append'),
     ...avoidIdentityShuffle(autoplay, shuffled(autoplay, random)),
   ];
 }
 
-/** Puts restored upcoming rows back in their sections (user, context, AutoPlay), keeping their order within each. */
+/** Puts restored upcoming rows back in their sections (user, context, append, AutoPlay), keeping their order within each. */
 export function sectionedOrder(restored: readonly number[], upcoming: readonly QueueTier[]): number[] {
-  return (['user', 'context', 'autoplay'] as const).flatMap((tier) => restored.filter((i) => upcoming[i] === tier));
+  return (['user', 'context', 'append', 'autoplay'] as const).flatMap((tier) => restored.filter((i) => upcoming[i] === tier));
 }
 
 /**

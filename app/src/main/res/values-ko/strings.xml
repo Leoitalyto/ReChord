@@ -1390,6 +1390,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">인터랙티브 가사</string>
     <string name="poster_interactive_lyrics_subtitle">Poster 화면에 생동감 있는 애니메이션 가사 표시</string>
+    <string name="poster_animated_artwork">모션 아트워크</string>
+    <string name="poster_animated_artwork_subtitle">Poster 커버 안에서 모션 아트워크와 Spotify Canvas 재생</string>
     <string name="find_a_playlist">재생목록 찾기</string>
     <string name="no_playlists_match">“%1$s”와(과) 일치하는 재생목록이 없습니다</string>
     <string name="hide_lyrics_preview">가사 숨기기</string>
@@ -1482,6 +1484,10 @@
     <string name="spatial_audio_on_subtitle">공간 음향 켜짐</string>
     <string name="auto_romanize_lyrics">가사 자동 로마자 표기</string>
     <string name="auto_romanize_lyrics_subtitle">비라틴 문자 가사의 로마자 발음을 자동으로 표시합니다</string>
+    <string name="auto_translate_lyrics">가사 자동 번역</string>
+    <string name="auto_translate_lyrics_subtitle">외국어 가사를 불러올 때 자동으로 번역합니다</string>
+    <string name="swap_translated_lyrics">번역 가사 위치 바꾸기</string>
+    <string name="swap_translated_lyrics_subtitle">번역 또는 로마자 가사를 크게 표시하고 원문을 아래에 표시합니다</string>
     <string name="local_setup_title">로컬 음악 스캔</string>
     <string name="local_setup_subtitle">모든 오디오 폴더를 스캔하거나 특정 폴더를 선택하세요.</string>
     <string name="local_search_all_folders">모든 폴더 검색</string>
@@ -1578,6 +1584,13 @@
     <string name="sort_duration">길이</string>
     <string name="sort_sample_rate_label">샘플 레이트</string>
     <string name="sort_track_count">트랙 수</string>
+    <string name="sort_folder_path">폴더 경로</string>
+    <string name="sort_file_size">파일 크기</string>
+    <string name="local_ignore_articles_title">앞쪽 관사 무시</string>
+    <string name="local_ignore_articles_subtitle">로컬 음악 정렬 시 \"The\", \"A\", \"An\" 처리 방식</string>
+    <string name="local_ignore_articles_off">끔</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">디스크 %1$d</string>
     <string name="local_open_folder">폴더 열기</string>
     <string name="export_playlist">재생목록 내보내기 (.m3u8)</string>
@@ -1598,7 +1611,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1819,4 +1836,10 @@
     <string name="drive_over_cellular">모바일 데이터로 동기화</string>
     <string name="drive_over_cellular_subtitle">끄면 자동 동기화가 Wi-Fi를 기다립니다</string>
     <string name="radio">라디오</string>
+    <string name="remove_from_queue">대기열에서 삭제</string>
+    <string name="tape_deck_appearance">테이프 데크 모양</string>
+    <string name="tape_deck_whole_reels">가로 모드에서 릴 전체 보기</string>
+    <string name="tape_deck_whole_reels_subtitle">가로 모드에서 화면 가장자리에서 잘리지 않게 두 릴 전체를 표시합니다</string>
+    <string name="tape_deck_reels_level">릴 나란히 정렬</string>
+    <string name="tape_deck_reels_level_subtitle">릴 전체를 엇갈리지 않게 같은 높이로 나란히 놓습니다</string>
 </resources>

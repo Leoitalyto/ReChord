@@ -58,6 +58,15 @@ internal class AlternateTrackSwipe(private val scope: CoroutineScope) {
     private var requestedDirection by mutableFloatStateOf(0f)
     private var lastCommittedSwipeId by mutableStateOf<String?>(null)
 
+    // A new song seen in composition, before [update] starts its motion. Not state: [update] clears it
+    // in the same pass, together with the state that readers of the elevation observe.
+    private var arrivingId: String? = null
+
+    /** Marks [trackId] as arriving, so its first frame is already lifted however the change was made. */
+    fun markArriving(trackId: String) {
+        arrivingId = trackId
+    }
+
     fun isSwipeCommittedPending(trackId: String): Boolean =
         awaitingId == trackId || lastCommittedSwipeId == trackId
 
@@ -77,6 +86,7 @@ internal class AlternateTrackSwipe(private val scope: CoroutineScope) {
     // Synchronous Frame-1 elevation for the current (slot == 0) vinyl disc so it NEVER snaps to 0f
     // for a single frame when a swiped or button-swapped track promotes to current.
     fun currentDropElevation(currentTrack: Song): Float = when {
+        currentTrack.swipeIdentity == arrivingId -> 1f
         currentTrack.swipeIdentity == awaitingId -> 1f
         currentTrack.swipeIdentity == requestedTrack && requestedDirection != 0f -> 1f
         isButtonSwapping -> 1f
@@ -148,6 +158,7 @@ internal class AlternateTrackSwipe(private val scope: CoroutineScope) {
 
     fun update(song: Song, direction: Float, animate: Boolean, record: Boolean) {
         job?.cancel()
+        arrivingId = null
         val committed = awaitingId == song.swipeIdentity
         lastCommittedSwipeId = if (committed) song.swipeIdentity else null
         val motionDirection = if (requestedTrack == song.swipeIdentity) requestedDirection else direction
@@ -266,6 +277,8 @@ internal fun rememberAlternateTrackSwipe(
     var last by remember { mutableStateOf(song) }
     var oldNext by remember { mutableStateOf(next) }
     var oldPrevious by remember { mutableStateOf(previous) }
+    // Covers changes no button or swipe announced: a song ending, a headset or notification control.
+    if (animate && record && last.swipeIdentity != song.swipeIdentity) swipe.markArriving(song.swipeIdentity)
     SideEffect {
         if (last.swipeIdentity != song.swipeIdentity) {
             val direction = when (song.swipeIdentity) {

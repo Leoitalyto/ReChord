@@ -1538,6 +1538,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">Paroles interactives</string>
     <string name="poster_interactive_lyrics_subtitle">Afficher des paroles animées expressives sur l\'écran Poster</string>
+    <string name="poster_animated_artwork">Pochette animée</string>
+    <string name="poster_animated_artwork_subtitle">Lire les pochettes animées et Spotify Canvas dans la pochette Poster</string>
     <string name="find_a_playlist">Rechercher une playlist</string>
     <string name="no_playlists_match">Aucune playlist ne correspond à « %1$s »</string>
     <string name="hide_lyrics_preview">Masquer les paroles</string>
@@ -1636,6 +1638,10 @@
     <string name="spatial_audio_on_subtitle">L\'audio spatial est ACTIVÉ</string>
     <string name="auto_romanize_lyrics">Romaniser automatiquement les paroles</string>
     <string name="auto_romanize_lyrics_subtitle">Afficher automatiquement la prononciation romanisée pour les paroles non latines</string>
+    <string name="auto_translate_lyrics">Traduire automatiquement les paroles</string>
+    <string name="auto_translate_lyrics_subtitle">Traduire automatiquement les paroles en langue étrangère au chargement</string>
+    <string name="swap_translated_lyrics">Inverser les paroles traduites</string>
+    <string name="swap_translated_lyrics_subtitle">Afficher les paroles traduites ou romanisées en texte principal avec l\'original dessous</string>
     <string name="local_setup_title">Analyser votre musique locale</string>
     <string name="local_setup_subtitle">Choisissez d\'analyser tous les dossiers audio ou de sélectionner des dossiers spécifiques.</string>
     <string name="local_search_all_folders">Rechercher dans tous les dossiers</string>
@@ -1732,6 +1738,13 @@
     <string name="sort_duration">Durée</string>
     <string name="sort_sample_rate_label">Fréquence</string>
     <string name="sort_track_count">Nombre de titres</string>
+    <string name="sort_folder_path">Chemin du dossier</string>
+    <string name="sort_file_size">Taille du fichier</string>
+    <string name="local_ignore_articles_title">Ignorer les articles initiaux</string>
+    <string name="local_ignore_articles_subtitle">Traitement de \"The\", \"A\" et \"An\" lors du tri de la musique locale</string>
+    <string name="local_ignore_articles_off">Désactivé</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">Disque %1$d</string>
     <string name="local_open_folder">Ouvrir le dossier</string>
     <string name="export_playlist">Exporter la playlist (.m3u8)</string>
@@ -1752,7 +1765,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1973,4 +1990,10 @@
     <string name="drive_over_cellular">Synchroniser via les données mobiles</string>
     <string name="drive_over_cellular_subtitle">Désactivé, les synchronisations automatiques attendent le Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Retirer de la file d\'attente</string>
+    <string name="tape_deck_appearance">Apparence du magnétophone</string>
+    <string name="tape_deck_whole_reels">Bobines entières en paysage</string>
+    <string name="tape_deck_whole_reels_subtitle">En paysage, affiche les deux bobines entières, sans les rogner aux bords de l’écran</string>
+    <string name="tape_deck_reels_level">Aligner les bobines</string>
+    <string name="tape_deck_reels_level_subtitle">Place les bobines entières côte à côte à la même hauteur plutôt que décalées</string>
 </resources>

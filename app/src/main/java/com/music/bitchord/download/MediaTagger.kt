@@ -8,6 +8,12 @@ import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.Http
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
+import com.music.bitchord.data.tags.CoverArtSpec
+import com.music.bitchord.data.tags.EditableTags
+import com.music.bitchord.data.tags.ExtraTagPayload
+import com.music.bitchord.data.tags.FlacTagCodec
+import com.music.bitchord.data.tags.MatroskaTagCodec
+import com.music.bitchord.data.tags.Mp4StreamingTagCodec
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
@@ -252,14 +258,14 @@ object MediaTagger {
         val plain = lyrics?.plain
         val words = lyrics?.enhanced
 
-        // FLAC is the format worth not doing in memory, and the only one that
-        // can be done any other way — see [tagFlacStreaming].
-        if (extension == "flac" &&
-            tagFlacStreaming(context, uri, track, plain, words, artwork, albumArtist)
-        ) {
+        // Stream all supported download formats through the shared data/tags/* codecs
+        // so large ALAC/M4A, FLAC, and WebM files never load full audio payloads into RAM.
+        if (tagStreaming(context, uri, track, extension, plain, words, artwork, albumArtist)) {
             return
         }
 
+        // Fallback for uncommon layouts the streaming codecs intentionally decline (e.g. an
+        // unknown-size live-remux WebM Cluster), strictly capped by maxInMemoryTagBytes().
         val original = readAll(context, uri) ?: return
         val tagged = runCatching {
             when (extension) {
@@ -317,74 +323,79 @@ object MediaTagger {
     }
 
     /**
-     * Tag a FLAC without ever holding it in memory.
-     *
-     * The in-memory route below is the general one because MP4 and WebM need it
-     * — an `moov` that grows shifts every `stco` offset after it, and a
-     * `Segment` size has to be rewritten in place — so both taggers have to be
-     * able to reach any byte of the file. FLAC has no such constraint: the
-     * metadata lives in a block chain at the front, nothing addresses itself by
-     * an absolute file offset, and the frames are copied through untouched. So
-     * the only part that has to be *read* is the front of the file, and the rest
-     * is a stream copy.
-     *
-     * That distinction is worth the extra path because FLAC is also the format
-     * this matters for. It is the one a download at the Lossless rung produces,
-     * and a 40MB track through [readAll] plus a tagger's two working copies is
-     * ~120MB of byte arrays for a job whose actual output is a few kilobytes of
-     * text and a cover. On a hi-res file it is enough to fail outright, and the
-     * way it failed was invisible: [OutOfMemoryError] is a [Throwable], the
-     * `runCatching` below catches those, and the download finished untagged with
-     * nothing said. Here the ceiling is the metadata region plus one 64kB
-     * buffer, whatever the track's length.
-     *
-     * @return true when the file has been dealt with — rewritten, or found to
-     *   have nothing to write. False asks the caller to fall back, which happens
-     *   only for a metadata region larger than [FLAC_HEAD_BYTES] or an I/O
-     *   failure, and is safe at any point: the original is untouched until the
-     *   finished copy replaces it in one move.
+     * Streams downloaded `.m4a`, `.webm`, and `.flac` files through the shared pure-Kotlin
+     * `data.tags` streaming codecs with bounded memory (~64 KB copy buffer + metadata region).
      */
-    private fun tagFlacStreaming(
+    private fun tagStreaming(
         context: Context,
         uri: Uri,
         track: Song,
+        extension: String,
         lyrics: String?,
         wordLyrics: String?,
         artwork: Artwork?,
         albumArtist: String?,
     ): Boolean {
-        val head = readPrefix(context, uri, FLAC_HEAD_BYTES) ?: return false
-        // Short of the cap means the read hit the end of the file, so this *is*
-        // the whole file and a refusal below is a final answer rather than a
-        // prefix that was cut too fine.
-        val wholeFile = head.size < FLAC_HEAD_BYTES
-        val rewrite = FlacTagger.header(
-            head,
-            track.title,
-            track.artist,
-            track.albumName,
-            lyrics,
-            artwork?.bytes,
-            artwork?.mime ?: "image/jpeg",
+        val tags = EditableTags(
+            title = track.title,
+            artist = track.artist,
+            album = track.albumName.orEmpty(),
+            albumArtist = albumArtist.orEmpty(),
+            trackNumber = track.trackNumber,
+            discNumber = track.localDiscNumber,
+            genre = track.localGenre.orEmpty(),
+            year = track.localYear?.toString().orEmpty(),
+        )
+        val coverSpec = artwork?.takeIf { it.bytes.isNotEmpty() }?.let {
+            CoverArtSpec(bytes = it.bytes, mimeType = it.mime)
+        }
+        val extras = ExtraTagPayload(
+            plainLyrics = lyrics,
             wordLyrics = wordLyrics,
-            albumArtist = albumArtist,
-        ) ?: return wholeFile
+            coverArt = coverSpec,
+            replaceCover = coverSpec != null,
+            ensureSidx = extension == "m4a",
+            preserveBlankTags = true,
+        )
+        val hasTagPayload = tags.title.isNotBlank() || tags.artist.isNotBlank() ||
+            tags.album.isNotBlank() || tags.albumArtist.isNotBlank() ||
+            !lyrics.isNullOrBlank() || !wordLyrics.isNullOrBlank() ||
+            coverSpec != null || extras.ensureSidx
+        if (!hasTagPayload) return true
 
-        val temp = File(context.cacheDir, "tagging-${track.videoId.hashCode()}-${System.nanoTime()}.flac")
-        return runCatching {
-            temp.outputStream().buffered().use { sink ->
-                sink.write(rewrite.metadata)
+        val directFile = if (uri.scheme == "file") uri.path?.let(::File)?.takeIf(File::isFile) else null
+        var tempInput: File? = null
+        val tempOutput = File(context.cacheDir, "tagging-${track.videoId.hashCode()}-${System.nanoTime()}.$extension")
+        return try {
+            val inputFile = directFile ?: run {
+                val staged = File(context.cacheDir, "tagging-in-${track.videoId.hashCode()}-${System.nanoTime()}.$extension")
+                tempInput = staged
                 openInput(context, uri)?.use { source ->
-                    source.skipFully(rewrite.audioStart.toLong())
-                    source.copyTo(sink, COPY_BUFFER)
-                } ?: error("could not reopen $uri")
+                    staged.outputStream().buffered(COPY_BUFFER).use { sink ->
+                        source.copyTo(sink, COPY_BUFFER)
+                    }
+                } ?: return false
+                staged
             }
-            replaceWith(context, uri, temp)
+            val ok = when (extension) {
+                "m4a" -> Mp4StreamingTagCodec.rewriteWithExtras(inputFile, tempOutput, tags, extras)
+                "flac" -> FlacTagCodec.rewriteWithExtras(inputFile, tempOutput, tags, extras)
+                "webm" -> MatroskaTagCodec.rewriteWithExtras(inputFile, tempOutput, tags, extras)
+                else -> false
+            }
+            if (!ok || !tempOutput.isFile || tempOutput.length() <= 0L) {
+                tempOutput.delete()
+                return false
+            }
+            replaceWith(context, uri, tempOutput)
             true
-        }.onFailure {
-            Log.w(TAG, "streaming flac tag failed for ${track.videoId}: ${it.message}")
-            temp.delete()
-        }.getOrDefault(false)
+        } catch (t: Throwable) {
+            Log.w(TAG, "streaming $extension tag failed for ${track.videoId}: ${t.message}")
+            tempOutput.delete()
+            false
+        } finally {
+            tempInput?.let { runCatching { it.delete() } }
+        }
     }
 
     /** Move [temp] over whatever [uri] names, leaving nothing behind either way. */

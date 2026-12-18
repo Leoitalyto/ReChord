@@ -206,9 +206,25 @@ class FastAudioTagReaderTest {
         assertEquals("Rock", FastAudioTagReader.cleanId3Genre("(17)"))
         org.junit.Assert.assertNull(FastAudioTagReader.cleanId3Genre("(999)"))
         assertEquals(-6.45f, FastAudioTagReader.parseReplayGainDb("-6.45 dB")!!, 0.001f)
+        assertEquals(-6.45f, FastAudioTagReader.parseReplayGainDb("-6,45 dB")!!, 0.001f)
+        assertEquals(-8.2f, FastAudioTagReader.parseReplayGainDb("-8.2 LU")!!, 0.001f)
         assertEquals(2.1f, FastAudioTagReader.parseReplayGainDb("+2.10 dB")!!, 0.001f)
         assertEquals(0.98812f, FastAudioTagReader.parseReplayGainPeak("0.98812")!!, 0.0001f)
         org.junit.Assert.assertNull(FastAudioTagReader.parseReplayGainPeak("-1.0"))
+
+        // ID3v2.4 RVA2: "album\0" + master(0x01) + (-4.0 dB = -2048 = 0xF800) + 16-bit peak (0x8000 = 1.0)
+        val rva2 = byteArrayOf(
+            'a'.code.toByte(), 'l'.code.toByte(), 'b'.code.toByte(), 'u'.code.toByte(), 'm'.code.toByte(), 0,
+            0x01,
+            0xF8.toByte(), 0x00,
+            16,
+            0x80.toByte(), 0x00,
+        )
+        val parsedRva2 = FastAudioTagReader.decodeId3Rva2(rva2, 0, rva2.size)
+        org.junit.Assert.assertNotNull(parsedRva2)
+        assertEquals("album", parsedRva2!!.first)
+        assertEquals(-4.0f, parsedRva2.second, 0.001f)
+        assertEquals(1.0f, parsedRva2.third!!, 0.001f)
     }
 
     @Test

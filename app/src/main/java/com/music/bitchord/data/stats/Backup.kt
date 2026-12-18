@@ -172,7 +172,7 @@ object Backup {
     )
 
     private const val APP_TAG = "rechord"
-    private const val LOCAL_VIEW_PREFS = "local_music_view"
+    private const val LOCAL_VIEW_PREFS = com.music.bitchord.data.settings.LocalMusicViewPrefs.PREFS_NAME
 
     /**
      * Bump when the shape below stops being readable by an older build. A file

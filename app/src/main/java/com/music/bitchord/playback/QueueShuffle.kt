@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.isManualQueue
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -216,8 +217,9 @@ object QueueShuffle {
             val s = context.shuffled()
             if (s == context) s.drop(1) + s.first() else s
         } else context
+        val appendQueue = rest.filter { it.queueTier == QueueTier.APPEND_QUEUE }
         val autoplay = rest.filter { it.queueTier == QueueTier.AUTOPLAY }
-        return listOf(songs[startIndex]) + userQueue + shuffledContext + autoplay
+        return listOf(songs[startIndex]) + userQueue + shuffledContext + appendQueue + autoplay
     }
 
     /**
@@ -260,6 +262,7 @@ object QueueShuffle {
         val upcoming = items.drop(from)
         val userQueueIndices = upcoming.indices.filter { upcoming[it].queueTier == QueueTier.USER_QUEUE }
         val contextIndices = upcoming.indices.filter { upcoming[it].queueTier == QueueTier.CONTEXT }
+        val appendQueueIndices = upcoming.indices.filter { upcoming[it].queueTier == QueueTier.APPEND_QUEUE }
         val autoplayIndices = upcoming.indices.filter { upcoming[it].queueTier == QueueTier.AUTOPLAY }
 
         val shuffledContext = if (contextIndices.size > 1) {
@@ -268,7 +271,7 @@ object QueueShuffle {
             contextIndices
         }
 
-        val order = userQueueIndices + shuffledContext + autoplayIndices
+        val order = userQueueIndices + shuffledContext + appendQueueIndices + autoplayIndices
         val ok = reorder(player, from, order.toIntArray())
         if (ok) {
             _enabled.value = true
@@ -428,10 +431,13 @@ object QueueShuffle {
         val followingContext = followingRange.mapNotNull { existingByCanonical[it] } + unplacedUpcoming
 
         // Played manual user queue tracks in history (before current track)
-        val historyUserQueue = items.filterIndexed { idx, it -> idx < currentIndex && it.queueTier == QueueTier.USER_QUEUE }
+        val historyUserQueue = items.filterIndexed { idx, it -> idx < currentIndex && it.queueTier.isManualQueue() }
 
-        // Unplayed manual user queue tracks remain pinned immediately behind current track
+        // Unplayed Play Next tracks remain pinned immediately behind current track
         val userQueue = items.drop(currentIndex + 1).filter { it.queueTier == QueueTier.USER_QUEUE }
+
+        // Unplayed Added to Queue tracks remain pinned right after context and before AutoPlay
+        val appendQueue = items.drop(currentIndex + 1).filter { it.queueTier == QueueTier.APPEND_QUEUE }
 
         // AutoPlay tracks remain at the tail
         val autoplay = items.drop(currentIndex + 1).filter { it.queueTier == QueueTier.AUTOPLAY }
@@ -447,6 +453,7 @@ object QueueShuffle {
 
             val rawUpcoming = userQueue.filter { it.key() != nextKey } +
                 followingContext.filter { it.key() != nextKey } +
+                appendQueue.filter { it.key() != nextKey } +
                 autoplay.filter { it.key() != nextKey }
 
             replaceChanged(player, cur + 2, player.mediaItemCount, rawUpcoming)
@@ -454,7 +461,7 @@ object QueueShuffle {
                 replaceChanged(player, 0, cur, cleanHistory)
             }
         } else {
-            val upcoming = userQueue + followingContext + autoplay
+            val upcoming = userQueue + followingContext + appendQueue + autoplay
             val history = historyUserQueue + precedingContext
 
             replaceChanged(player, cur + 1, player.mediaItemCount, upcoming)
@@ -511,10 +518,11 @@ object QueueShuffle {
         return out
     }
 
-    /** [order] with sections strictly maintained: USER_QUEUE -> CONTEXT -> AUTOPLAY. */
+    /** [order] with sections strictly maintained: USER_QUEUE -> CONTEXT -> APPEND_QUEUE -> AUTOPLAY. */
     private fun sections(order: List<Int>, upcoming: List<MediaItem>): List<Int> =
         order.filter { upcoming[it].queueTier == QueueTier.USER_QUEUE } +
             order.filter { upcoming[it].queueTier == QueueTier.CONTEXT } +
+            order.filter { upcoming[it].queueTier == QueueTier.APPEND_QUEUE } +
             order.filter { upcoming[it].queueTier == QueueTier.AUTOPLAY }
 
     /**

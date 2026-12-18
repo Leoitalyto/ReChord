@@ -315,7 +315,19 @@ internal fun VinylDisc(
     landscape: Boolean = false,
     dropElevation: () -> Float = { 0f },
     wholeDisc: Boolean = false,
+    /** Set in the Tape Deck layout: draw this song's tape instead of a record. */
+    tapeDeck: com.music.bitchord.data.model.Song? = null,
+    /** In the Tape Deck layout: whether this is the playing song's reel set (it plays the reload). */
+    tapeDeckCurrent: Boolean = false,
 ) {
+    if (tapeDeck != null) {
+        TapeDeck(
+            tapeDeck, artwork, trackKey, palette, spin, shown, seeking, modifier, labelPlacement,
+            coastOnPause, coverAlpha, mountTopInset, maxDiscBottom, landscape, dropElevation, wholeDisc,
+            tapeDeckCurrent,
+        )
+        return
+    }
     var rotation by remember(trackKey) { mutableFloatStateOf(lastRecordPhases[trackKey] ?: 0f) }
     val foreground = com.music.bitchord.ui.rememberIsForeground()
     val coverAngle: () -> Float = remember(trackKey) { { rotation } }
@@ -987,7 +999,16 @@ internal fun VinylTonearm(
     recordLanded: Boolean = true,
     onNeedleSeated: (Boolean) -> Unit = {},
     wholeDisc: Boolean = false,
+    /** Set in the Tape Deck layout: scrub across the tape window instead of drawing an arm. */
+    tapeDeck: Boolean = false,
 ) {
+    if (tapeDeck) {
+        TapeDeckScrubber(
+            shown, onScrub, onFinish, onCancel, onSeeking, reduced, modifier, durationMs, mountTopInset, maxDiscBottom,
+            landscape, recordLanded, onNeedleSeated, wholeDisc,
+        )
+        return
+    }
     val measurer = rememberTextMeasurer()
     val timeStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
     var seeking by remember { mutableStateOf(false) }

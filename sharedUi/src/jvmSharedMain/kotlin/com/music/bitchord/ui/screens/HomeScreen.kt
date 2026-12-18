@@ -20,7 +20,6 @@ import com.music.bitchord.ui.components.contextClick
 import com.music.bitchord.ui.AppUi
 import com.music.bitchord.sharedui.resources.*
 import org.jetbrains.compose.resources.painterResource
-import com.music.bitchord.ui.festive.GoldenLogo
 import org.jetbrains.compose.resources.DrawableResource
 import androidx.compose.foundation.Image
 import org.jetbrains.compose.resources.stringResource
@@ -142,10 +141,6 @@ fun HomeScreen(
     contentPadding: PaddingValues,
     /** The page's heading, or null for none — the desktop's pages carry no heading. */
     title: String?,
-    /** Casts the wordmark above the heading in glowing gold, for a festival. */
-    festiveLogo: Boolean = false,
-    /** Tapping the festive wordmark, e.g. to bring its greeting back. */
-    onFestiveLogoClick: (() -> Unit)? = null,
     signedIn: Boolean = true,
     onSignIn: (() -> Unit)? = null,
     /**
@@ -758,8 +753,6 @@ fun CompactTrackRow(
 private fun HomeTitle(
     title: String,
     modifier: Modifier = Modifier,
-    festiveLogo: Boolean = false,
-    onFestiveLogoClick: (() -> Unit)? = null,
 ) {
     val style = MaterialTheme.typography.displayLarge
     val logoHeight = with(LocalDensity.current) { (style.fontSize * LOGO_TO_FONT).toDp() }
@@ -768,20 +761,12 @@ private fun HomeTitle(
             .padding(bottom = 14.dp)
             .height(logoHeight)
             .aspectRatio(LOGO_ASPECT)
-        if (festiveLogo) {
-            GoldenLogo(
-                painter = painterResource(Res.drawable.ic_logo),
-                modifier = logoModifier,
-                onClick = onFestiveLogoClick,
-            )
-        } else {
-            Icon(
-                painter = painterResource(Res.drawable.ic_logo),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onBackground,
-                modifier = logoModifier,
-            )
-        }
+        Icon(
+            painter = painterResource(Res.drawable.ic_logo),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onBackground,
+            modifier = logoModifier,
+        )
         // "Listen now" is hidden for now; the wordmark above stays.
         // Text(
         //     text = title,
@@ -1105,7 +1090,11 @@ fun VideoShelfCard(
             AsyncImage(
                 // Video stills are not resizable googleusercontent art; the
                 // largest the row listed is already about card size.
-                model = item.thumbnailUrl,
+                model = com.music.bitchord.ui.graphics.rememberBrowseArtworkRequest(
+                    item.thumbnailUrl,
+                    com.music.bitchord.data.model.HEADER_ART_PX,
+                    com.music.bitchord.data.model.CARD_ART_PX,
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

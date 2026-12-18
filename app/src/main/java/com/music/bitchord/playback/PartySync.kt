@@ -319,6 +319,9 @@ class PartySync(
     /** Whether a move landed while [queueDragActive] was true, awaiting [endQueueDrag]. */
     private var queueDragDirty = false
 
+    /** Whether an incoming party queue reconcile was deferred while a local drag was in flight. */
+    private var reconcileDeferredByDrag = false
+
     fun beginQueueDrag() {
         queueDragActive = true
     }
@@ -328,7 +331,13 @@ class PartySync(
         queueDragActive = false
         if (queueDragDirty) {
             queueDragDirty = false
+            reconcileDeferredByDrag = false
             onLocalIntent()
+        } else if (reconcileDeferredByDrag) {
+            reconcileDeferredByDrag = false
+            val party = ListenTogether.state.value
+            val exo = player()
+            if (party.inParty && exo != null) reconcileQueue(party, exo)
         }
     }
 
@@ -991,6 +1000,10 @@ class PartySync(
     }
 
     private fun reconcileQueue(party: ListenTogether.State, exo: Player) {
+        if (queueDragActive) {
+            reconcileDeferredByDrag = true
+            return
+        }
         val partyQueue = party.queue.items
         if (partyQueue.isEmpty()) return
 

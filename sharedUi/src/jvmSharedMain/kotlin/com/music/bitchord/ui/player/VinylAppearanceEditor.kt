@@ -363,7 +363,7 @@ private fun vinylFinishLabel(finish: VinylFinish): StringResource = when (finish
 }
 
 @Composable
-private fun VinylSegmentedBar(
+internal fun VinylSegmentedBar(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
@@ -407,7 +407,7 @@ private fun VinylSegmentedBar(
 }
 
 @Composable
-private fun VinylColorDot(
+internal fun VinylColorDot(
     color: Color,
     label: String,
     selected: Boolean,

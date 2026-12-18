@@ -25,12 +25,14 @@ import com.music.bitchord.playback.diagnostics.NerdStatsPublisher
 import com.music.bitchord.playback.lyrics.SessionLyrics
 import com.music.bitchord.playback.presence.ScrobblePresence
 import com.music.bitchord.playback.queue.SessionQueue
+import com.music.bitchord.playback.queue.autoplayEnabled
 import com.music.bitchord.playback.queue.isQueueUndoRestoring
 import com.music.bitchord.playback.queue.saveBoundedContextSnapshot
 import com.music.bitchord.playback.queue.savePlaybackState
 import com.music.bitchord.playback.queue.scheduleBoundedContextTopUp
 import com.music.bitchord.playback.queue.syncBoundedContextCursor
 import com.music.bitchord.playback.queueHistoryTrimCount
+import com.music.bitchord.data.model.isManualQueue
 import com.music.bitchord.playback.queueTier
 import com.music.bitchord.playback.recovery.PlaybackErrorRecovery
 import com.music.bitchord.playback.rotateExpiredHistory
@@ -137,7 +139,10 @@ internal class TrackChangeDispatcher(host: TrackChangeDispatcherHost) : TrackCha
         // [Player.Listener.onMediaItemTransition] via [swappingMediaId] — which
         // is precisely what carries the applied gain across the swap.
         dsp.setupLoudness(mediaItem?.mediaId)
-        if (mediaItem == null || !nerdStats.isLocalPlayback(mediaItem.mediaId, mediaItem)) {
+        val isDirectFile = mediaItem != null && nerdStats.isDirectFilePlayback(mediaItem.mediaId, mediaItem)
+        if (isDirectFile) {
+            NerdStats.onLosslessRaceEnd(mediaItem.mediaId)
+        } else {
             dsp.scheduleLoudnessRetry(mediaItem?.mediaId)
         }
 
@@ -154,9 +159,11 @@ internal class TrackChangeDispatcher(host: TrackChangeDispatcherHost) : TrackCha
                 // rotating expired rows would reintroduce them ahead of the
                 // logical cursor and make a cycle look unconsumed.
                 exoPlayer.removeMediaItems(0, expiredHistory)
-            } else if (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL) {
-                // Repeat-all still means the whole queue. Rotate history that
-                // has fallen out of the visible 25-song window to the end
+            } else if (exoPlayer.repeatMode == Player.REPEAT_MODE_ALL &&
+                !queue.autoplayEnabled(ListenTogether.state.value)
+            ) {
+                // Repeat-all without AutoPlay loops the whole queue. Rotate history
+                // that has fallen out of the visible 25-song window to the end
                 // instead of deleting it; it becomes upcoming again in the
                 // same order and the loop can continue indefinitely.
                 exoPlayer.rotateExpiredHistory(expiredHistory)
@@ -252,7 +259,7 @@ internal class TrackChangeDispatcher(host: TrackChangeDispatcherHost) : TrackCha
             } else if (
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
                 prevPlayedMs < SessionTasteFeedback.EARLY_SKIP_THRESHOLD_MS &&
-                prevSong.queueTier != com.music.bitchord.data.model.QueueTier.USER_QUEUE
+                !prevSong.queueTier.isManualQueue()
             ) {
                 if (SessionTasteFeedback.recordEarlySkip(prevSong)) {
                     val cooledArtist = SessionTasteFeedback.primaryArtistKey(prevSong)

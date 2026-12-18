@@ -8,6 +8,7 @@ import com.music.bitchord.playback.ACTION_COMMIT_RADIO_QUEUE
 import com.music.bitchord.playback.ACTION_PRUNE_ARTIST_AUTOPLAY
 import com.music.bitchord.playback.ACTION_QUEUE_CLEAR_WITH_UNDO
 import com.music.bitchord.playback.ACTION_QUEUE_DRAG
+import com.music.bitchord.playback.ACTION_QUEUE_MOVE_ITEM
 import com.music.bitchord.playback.ACTION_QUEUE_MOVE_TO_USER
 import com.music.bitchord.playback.ACTION_QUEUE_REMOVE_ENTRIES_WITH_UNDO
 import com.music.bitchord.playback.ACTION_QUEUE_REMOVE_WITH_UNDO
@@ -19,6 +20,7 @@ import com.music.bitchord.playback.ACTION_START_BOUNDED_CONTEXT
 import com.music.bitchord.playback.ACTION_START_STATION
 import com.music.bitchord.playback.ACTION_SWAP_TO_VERSION
 import com.music.bitchord.playback.ACTION_SWAP_VERSION
+import com.music.bitchord.playback.ACTION_SYNC_PLAYLIST_QUEUE_EDIT
 import com.music.bitchord.playback.ACTION_TOGGLE_AUTOPLAY
 import com.music.bitchord.playback.ACTION_TOGGLE_FAVORITE
 import com.music.bitchord.playback.ACTION_TOGGLE_SHUFFLE
@@ -50,4 +52,6 @@ internal object SessionCommands {
     val queueRemoveEntriesUndoCommand = SessionCommand(ACTION_QUEUE_REMOVE_ENTRIES_WITH_UNDO, Bundle.EMPTY)
     val queueClearUndoCommand = SessionCommand(ACTION_QUEUE_CLEAR_WITH_UNDO, Bundle.EMPTY)
     val queueUndoCommand = SessionCommand(ACTION_QUEUE_UNDO, Bundle.EMPTY)
+    val queueMoveItemCommand = SessionCommand(ACTION_QUEUE_MOVE_ITEM, Bundle.EMPTY)
+    val syncPlaylistQueueEditCommand = SessionCommand(ACTION_SYNC_PLAYLIST_QUEUE_EDIT, Bundle.EMPTY)
 }

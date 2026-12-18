@@ -5,10 +5,14 @@ import android.net.Uri
 import android.util.Log
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.data.Http
+import com.music.bitchord.data.LocalLibraryIndex
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
+import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.settings.AppMode
 import com.music.bitchord.data.settings.AppSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,11 +58,11 @@ import java.util.concurrent.TimeUnit
  *
  * The picture and the page come from a YouTube Music artist search, which this
  * app is already talking to constantly and which is therefore not worth a
- * setting. The genre comes from Last.fm's `artist.getTopTags`, which is a
- * different service and *is* a setting ([AppSettings.replayGenres]): it sends an
- * artist's name and nothing else — no track, no time, no id, no indication that
- * anything was played — and turned off, the genre chart simply isn't drawn while
- * every other chart is unaffected.
+ * setting. The genre comes first from embedded local audio `GENRE` tags on-device
+ * and falls back online to the keyless iTunes Search API (`primaryGenreName`),
+ * gated by [AppSettings.replayGenres]: it sends an artist's name and nothing else
+ * — no track, no time, no id, no indication that anything was played — and turned
+ * off, the genre chart simply isn't drawn while every other chart is unaffected.
  *
  * Both are asked once per artist and kept on this device for good, so the cost
  * is a couple of requests the first time somebody new turns up.
@@ -122,7 +126,19 @@ object ArtistFacts {
     private val ready: Boolean get() = this::file.isInitialized
 
     /** Whether a genre chart can be drawn at all on this build and these settings. */
-    val genresAvailable: Boolean = false
+    val genresAvailable: Boolean
+        get() = AppSettings.replayGenres.value
+
+    /**
+     * Called when the user toggles [AppSettings.replayGenres]. Re-enabling clears
+     * the session dedupe set so previously noticed artists backfill genres on the
+     * next Replay rebuild or play, and bumping [revision] updates an open Replay
+     * immediately in either direction.
+     */
+    fun onGenresPreferenceChanged(enabled: Boolean) {
+        if (enabled) queued.clear()
+        _revision.value++
+    }
 
     // ── Reading ─────────────────────────────────────────────────────────────
     //
@@ -184,15 +200,69 @@ object ArtistFacts {
     private suspend fun worker() {
         for (name in requests) {
             val existing = known[key(name)]
-            if (existing?.browseId == null) {
-                runCatching { fetchCard(name) }
-                    .onFailure { Log.w(TAG, "Artist lookup failed for $name", it) }
+            val now = System.currentTimeMillis()
+            val retryMs = TimeUnit.DAYS.toMillis(RETRY_DAYS)
+            val wantsCard = existing == null || (existing.browseId == null && now - existing.cardAt > retryMs)
+            val wantsGenres = genresAvailable && (
+                existing == null || (existing.genres.isEmpty() && now - existing.genresAt > retryMs)
+                )
+            var updated = false
+            if (wantsCard) {
+                try {
+                    fetchCard(name)
+                    updated = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Artist lookup failed for $name", e)
+                }
+            }
+            if (wantsGenres) {
+                try {
+                    fetchGenres(name)
+                    updated = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Genre lookup failed for $name", e)
+                }
             }
             // Published straight away so an open Replay picks the answer up;
             // the disk copy follows on its own timer, above.
-            _revision.value++
+            if (updated) _revision.value++
             delay(REQUEST_SPACING_MS)
         }
+    }
+
+    /**
+     * Resolves canonical genres for [name]: first from embedded local audio `GENRE`
+     * tags already indexed on-device (offline, zero latency), falling back online to
+     * the keyless iTunes Search API (`primaryGenreName`) sending only the artist name.
+     */
+    private fun fetchGenres(name: String) {
+        val localGenres = resolveLocalArtistGenres(name, LocalLibraryIndex.songs.value)
+        val resolved = if (localGenres.isNotEmpty()) {
+            localGenres
+        } else if (AppSettings.appMode.value == AppMode.LOCAL_ONLY) {
+            emptyList()
+        } else {
+            val url = "https://itunes.apple.com/search?term=${Uri.encode(name)}&entity=musicArtist&limit=5"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .build()
+            Http.client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) emptyList()
+                else parseItunesArtistGenres(response.body?.string().orEmpty(), name)
+            }
+        }
+        val k = key(name)
+        val entry = known[k] ?: StoredArtist(key = k)
+        known[k] = entry.copy(
+            genres = resolved.ifEmpty { entry.genres },
+            genresAt = System.currentTimeMillis(),
+        )
+        dirty = true
     }
 
     /**
@@ -231,9 +301,57 @@ object ArtistFacts {
      * "rnb" — because splitting one genre across two rows is the same failure as
      * admitting "seen live", just less obvious on the page.
      */
+    internal fun extractCanonicalGenres(raw: String): List<String> {
+        canonical(raw)?.let { return listOf(it) }
+        return raw.split(GENRE_SPLIT)
+            .mapNotNull { canonical(it) }
+            .distinct()
+            .take(MAX_GENRES_PER_ARTIST)
+    }
+
+    internal fun resolveLocalArtistGenres(artistName: String, localSongs: List<Song>): List<String> {
+        val target = key(artistName)
+        if (target.isEmpty()) return emptyList()
+        val counts = LinkedHashMap<String, Int>()
+        for (song in localSongs) {
+            val genreTag = song.localGenre?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val matchesArtist = key(song.artist) == target ||
+                song.localAlbumArtist?.let { key(it) == target } == true
+            if (!matchesArtist) continue
+            for (genre in extractCanonicalGenres(genreTag)) {
+                counts[genre] = (counts[genre] ?: 0) + 1
+            }
+        }
+        return counts.entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(MAX_GENRES_PER_ARTIST)
+    }
+
+    internal fun parseItunesArtistGenres(responseBody: String, artistName: String): List<String> {
+        if (responseBody.isBlank()) return emptyList()
+        val target = key(artistName)
+        if (target.isEmpty()) return emptyList()
+        val results = runCatching {
+            json.parseToJsonElement(responseBody).jsonObject["results"]?.jsonArray
+        }.getOrNull() ?: return emptyList()
+        val matchedGenres = mutableListOf<String>()
+        for (item in results) {
+            val obj = item.jsonObject
+            val candidate = obj["artistName"]?.jsonPrimitive?.content.orEmpty()
+            if (key(candidate) != target) continue
+            val primary = obj["primaryGenreName"]?.jsonPrimitive?.content.orEmpty()
+            if (primary.isBlank()) continue
+            matchedGenres += extractCanonicalGenres(primary)
+            if (matchedGenres.size >= MAX_GENRES_PER_ARTIST) break
+        }
+        return matchedGenres.distinct().take(MAX_GENRES_PER_ARTIST)
+    }
+
     private fun canonical(tag: String): String? {
         val cleaned = tag.trim().lowercase(Locale.ROOT)
             .replace('-', ' ')
+            .replace('/', ' ')
             .replace("&", "and")
             .replace(Regex("[^a-z0-9 ]"), "")
             .replace(Regex("\\s+"), " ")
@@ -286,10 +404,11 @@ object ArtistFacts {
 
     private const val TAG = "BitChordArtists"
     private const val FILE_NAME = "artist_facts.json"
-    private const val USER_AGENT = "BitChord/${BuildConfig.VERSION_NAME}"
+    private const val USER_AGENT = "ReChord/${BuildConfig.VERSION_NAME}"
     private const val MAX_NAME_LENGTH = 120
     private const val MAX_GENRES_PER_ARTIST = 2
     private const val MAX_ARTISTS = 4_000
+    private val GENRE_SPLIT = Regex("[/;,|]")
     private const val REQUEST_SPACING_MS = 1_500L
     private const val SAVE_INTERVAL_MS = 5_000L
     private const val RETRY_DAYS = 14L
@@ -406,5 +525,12 @@ object ArtistFacts {
         "rap rock" to "rap",
         "gangsta rap" to "rap",
         "underground hip hop" to "hip hop",
+        "christian and gospel" to "christian",
+        "pop latino" to "latin",
+        "urban latino" to "latin",
+        "musica mexicana" to "latin",
+        "regional mexican" to "latin",
+        "korean pop" to "k pop",
+        "anime" to "j pop",
     )
 }

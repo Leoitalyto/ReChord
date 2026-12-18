@@ -560,9 +560,14 @@ private fun SongRowContent(
             }
         } else {
             Box(Modifier.trackArtSize(52.dp, song.isVideo)) {
-                val artModel: Any? = if (song.localUri != null) {
-                    val localUrl = song.localAlbumArtwork ?: song.thumbnailUrl
-                    rememberCompactArtworkRequest(localUrl, ROW_ART_PX, opaque = true)
+                val isRemoteFile = song.videoId.startsWith("smb:") || song.videoId.startsWith("webdav:")
+                val artModel: Any? = if (song.localUri != null && !isRemoteFile) {
+                    val localUrl = song.localAlbumArtwork?.takeIf(String::isNotBlank) ?: song.thumbnailUrl
+                    rememberCompactArtworkRequest(
+                        localUrl,
+                        ROW_ART_PX,
+                        opaque = localUrl?.startsWith("localcover:") == true,
+                    )
                 } else {
                     rememberCompactArtworkRequest(
                         com.music.bitchord.ui.player.rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
@@ -578,7 +583,7 @@ private fun SongRowContent(
                         .clip(ROW_THUMB_SHAPE)
                         .thumbnailBorder(ROW_THUMB_SHAPE)
                         .background(
-                            if (song.localUri != null) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                            if (song.localUri != null && !isRemoteFile) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
                             else MaterialTheme.colorScheme.surfaceVariant,
                         ),
                 )

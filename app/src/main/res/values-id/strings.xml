@@ -1510,6 +1510,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">Lirik interaktif</string>
     <string name="poster_interactive_lyrics_subtitle">Tampilkan lirik animasi ekspresif di layar Poster</string>
+    <string name="poster_animated_artwork">Sampul animasi</string>
+    <string name="poster_animated_artwork_subtitle">Putar sampul animasi dan Spotify Canvas di dalam sampul Poster</string>
     <string name="find_a_playlist">Cari playlist</string>
     <string name="no_playlists_match">Tidak ada playlist yang cocok dengan “%1$s”</string>
     <string name="hide_lyrics_preview">Sembunyikan lirik</string>
@@ -1602,6 +1604,10 @@
     <string name="spatial_audio_on_subtitle">Audio Spasial AKTIF</string>
     <string name="auto_romanize_lyrics">Romanisasi lirik otomatis</string>
     <string name="auto_romanize_lyrics_subtitle">Tampilkan pelafalan romanisasi secara otomatis untuk lirik non-Latin</string>
+    <string name="auto_translate_lyrics">Terjemahkan lirik otomatis</string>
+    <string name="auto_translate_lyrics_subtitle">Terjemahkan lirik berbahasa asing secara otomatis saat dimuat</string>
+    <string name="swap_translated_lyrics">Tukar posisi lirik terjemahan</string>
+    <string name="swap_translated_lyrics_subtitle">Tampilkan lirik terjemahan atau romanisasi sebagai teks utama dengan lirik asli di bawahnya</string>
     <string name="local_setup_title">Pindai musik lokal Anda</string>
     <string name="local_setup_subtitle">Pilih untuk memindai semua folder audio atau memilih folder tertentu.</string>
     <string name="local_search_all_folders">Cari semua folder</string>
@@ -1698,6 +1704,13 @@
     <string name="sort_duration">Durasi</string>
     <string name="sort_sample_rate_label">Sample rate</string>
     <string name="sort_track_count">Jumlah lagu</string>
+    <string name="sort_folder_path">Jalur folder</string>
+    <string name="sort_file_size">Ukuran file</string>
+    <string name="local_ignore_articles_title">Abaikan artikel awal</string>
+    <string name="local_ignore_articles_subtitle">Cara menangani \"The\", \"A\", dan \"An\" saat mengurutkan Musik Lokal</string>
+    <string name="local_ignore_articles_off">Mati</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">Disk %1$d</string>
     <string name="local_open_folder">Buka folder</string>
     <string name="export_playlist">Ekspor playlist (.m3u8)</string>
@@ -1718,7 +1731,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1939,4 +1956,10 @@
     <string name="drive_over_cellular">Sinkronkan lewat data seluler</string>
     <string name="drive_over_cellular_subtitle">Jika nonaktif, sinkronisasi otomatis menunggu Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Hapus dari antrean</string>
+    <string name="tape_deck_appearance">Tampilan tape deck</string>
+    <string name="tape_deck_whole_reels">Gulungan utuh di lanskap</string>
+    <string name="tape_deck_whole_reels_subtitle">Di mode lanskap, tampilkan kedua gulungan utuh, bukan terpotong tepi layar</string>
+    <string name="tape_deck_reels_level">Sejajarkan gulungan</string>
+    <string name="tape_deck_reels_level_subtitle">Letakkan gulungan utuh sejajar, bukan berselang-seling</string>
 </resources>

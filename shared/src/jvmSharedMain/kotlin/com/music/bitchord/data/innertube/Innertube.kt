@@ -1156,6 +1156,14 @@ object Innertube {
     }
 
     /**
+     * Raised when YouTube Music explicitly answers `browse/edit_playlist` with a
+     * non-success status (e.g. trying to edit a saved playlist owned by another user).
+     * Callers treat this as a definitive refusal rather than an ambiguous timeout.
+     */
+    class PlaylistEditRefusedException(val status: String) :
+        IllegalStateException("YouTube Music refused the edit ($status)")
+
+    /**
      * One or more edits to a playlist, applied together.
      *
      * The endpoint answers `STATUS_SUCCEEDED` rather than an HTTP error when
@@ -1174,7 +1182,7 @@ object Innertube {
         }
         val status = response["status"]?.jsonPrimitive?.contentOrNull
         if (status != null && status != "STATUS_SUCCEEDED") {
-            error("YouTube Music refused the edit ($status)")
+            throw PlaylistEditRefusedException(status)
         }
         return response
     }

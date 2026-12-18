@@ -1752,8 +1752,12 @@ private fun ArtistCollageArt(
                 .offset(x = w * cx - diameter / 2, y = h * cy - diameter / 2)
                 .size(diameter)
                 .clip(CircleShape)
+            val px = if (d > 0.5f) HEADER_ART_PX else CARD_ART_PX
             AsyncImage(
-                model = url.croppedAt(if (d > 0.5f) HEADER_ART_PX else CARD_ART_PX).whenArtworkReady(),
+                model = com.music.bitchord.ui.graphics.rememberBrowseArtworkRequest(
+                    url.croppedAt(px).whenArtworkReady(),
+                    px,
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = circle.background(Color.Black.copy(alpha = 0.18f)),

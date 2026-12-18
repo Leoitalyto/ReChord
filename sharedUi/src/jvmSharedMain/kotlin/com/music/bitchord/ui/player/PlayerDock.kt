@@ -104,11 +104,12 @@ class PlayerDock {
         )
     }
 
-    internal fun artworkInFlight(expandedOnScreen: Rect): Rect? {
+    internal fun artworkInFlight(expandedOnScreen: Rect, landsAt: Float = 1f): Rect? {
         val mini = miniArtOnScreen() ?: return null
         val offset = offset()?.toInt()?.toFloat() ?: return null
         if (sheetTravel <= 0f) return null
-        val f = openFraction()
+        // [landsAt] is how far open the player is when the cover has fully landed.
+        val f = (openFraction() / landsAt).coerceAtMost(1f)
         // Ease-out toward the live rising sheet position so the flying cover catches up
         // quickly and locks dead-center onto the vinyl label / poster frame before handoff.
         val inv = 1f - f
@@ -130,6 +131,7 @@ class PlayerDock {
         val travel = sheetTravel
         val offset = offset() ?: return 0f
         if (travel <= 0f) return 0f
+        if (offset <= 1f) return 1f
         return (1f - offset / travel).coerceIn(0f, 1f)
     }
 

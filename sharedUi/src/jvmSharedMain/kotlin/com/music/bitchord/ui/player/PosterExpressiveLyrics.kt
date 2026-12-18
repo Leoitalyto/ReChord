@@ -219,11 +219,28 @@ private object PosterTitleFitCache {
 private fun titleWordStyle(size: TextUnit, scale: Float, fontFamily: FontFamily?): TextStyle =
     posterExpressiveType(size * scale, fontFamily, if (scale > 1f) FontWeight.Black else FontWeight.Bold)
 
+internal fun binarySearchMaxFit(
+    minValue: Float,
+    maxValue: Float,
+    iterations: Int = 8,
+    fits: (Float) -> Boolean,
+): Float {
+    if (maxValue <= minValue) return minValue
+    if (fits(maxValue)) return maxValue
+    var lo = minValue
+    var hi = maxValue
+    repeat(iterations) {
+        val mid = (lo + hi) * 0.5f
+        if (fits(mid)) lo = mid else hi = mid
+    }
+    return lo
+}
+
 private fun fitPosterTitle(
     measurer: TextMeasurer,
     words: List<String>,
     scales: FloatArray,
-    length: Int,
+    @Suppress("UNUSED_PARAMETER") length: Int,
     baseSize: TextUnit,
     maxWidth: Int,
     maxHeight: Int,
@@ -231,14 +248,11 @@ private fun fitPosterTitle(
     fontFamily: FontFamily?,
 ): TextUnit {
     val fitWidth = (maxWidth * 0.94f).roundToInt().coerceAtLeast(1)
-    var size = baseSize * sqrt((14f / length.coerceAtLeast(1)).coerceIn(0.52f, 1f))
-    repeat(14) {
-        if (posterTitleFits(measurer, words, scales, size, fitWidth, maxHeight, density, fontFamily)) return size
-        val next = size * 0.9f
-        if (next.value < 11f) return if (size.value < 11f) 11.sp else size
-        size = next
+    val minSp = minOf(11f, baseSize.value)
+    val fittedSp = binarySearchMaxFit(minSp, baseSize.value, iterations = 8) { candidateSp ->
+        posterTitleFits(measurer, words, scales, candidateSp.sp, fitWidth, maxHeight, density, fontFamily)
     }
-    return size
+    return fittedSp.sp
 }
 
 private fun posterTitleFits(
@@ -420,9 +434,67 @@ internal fun posterSideOf(entry: PosterLineEntry, duet: Boolean, rtl: Boolean): 
     return if (answering != rtl) PosterLineSide.RIGHT else PosterLineSide.LEFT
 }
 
+private fun hasUnspacedScript(text: String): Boolean {
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        when (Character.UnicodeScript.of(cp)) {
+            Character.UnicodeScript.HAN,
+            Character.UnicodeScript.HIRAGANA,
+            Character.UnicodeScript.KATAKANA,
+            Character.UnicodeScript.THAI,
+            Character.UnicodeScript.LAO,
+            Character.UnicodeScript.KHMER,
+            Character.UnicodeScript.MYANMAR -> return true
+            else -> Unit
+        }
+        i += Character.charCount(cp)
+    }
+    return false
+}
+
+private fun splitPosterTokens(text: String): List<String> {
+    val rawTokens = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (rawTokens.size == 1 && rawTokens[0].length > 8 && hasUnspacedScript(rawTokens[0])) {
+        val single = rawTokens[0]
+        val breaker = BreakIterator.getWordInstance()
+        breaker.setText(single)
+        val merged = ArrayList<String>()
+        var pendingPrefix = ""
+        var s = breaker.first()
+        var e = breaker.next()
+        while (e != BreakIterator.DONE) {
+            val tok = single.substring(s, e).trim()
+            if (tok.isNotEmpty()) {
+                val isPunct = tok.none { it.isLetterOrDigit() }
+                if (isPunct) {
+                    if (merged.isNotEmpty()) {
+                        merged[merged.lastIndex] = merged.last() + tok
+                    } else {
+                        pendingPrefix += tok
+                    }
+                } else {
+                    merged += pendingPrefix + tok
+                    pendingPrefix = ""
+                }
+            }
+            s = e
+            e = breaker.next()
+        }
+        if (pendingPrefix.isNotEmpty()) {
+            if (merged.isNotEmpty()) merged[merged.lastIndex] = merged.last() + pendingPrefix
+            else merged += pendingPrefix
+        }
+        return merged.ifEmpty { rawTokens }
+    }
+    return rawTokens
+}
+
 /**
- * Word timings for [line]: uses real word-level timestamps when present, or distributes
- * 86% of the line's available duration across words weighted by character length.
+ * Word timings for [line]: uses real word-level timestamps when present (splitting multi-word
+ * tokens such as translated/romanized single-word lines or unspaced CJK phrases so Poster can
+ * wrap words cleanly across the whole interactive container), or distributes 86% of the line's
+ * available duration across words weighted by character length.
  */
 internal fun posterTimedWords(line: LyricLine, nextStartMs: Long?): List<PosterTimedWord> {
     val synced = line.words.filter { it.text.isNotBlank() }
@@ -430,33 +502,27 @@ internal fun posterTimedWords(line: LyricLine, nextStartMs: Long?): List<PosterT
         return synced.flatMap { w ->
             val start = w.startMs
             val end = w.endMs.coerceAtLeast(start + 1L)
-            val trimmed = w.text.trim()
-            if (trimmed.any { it == '\n' || it == '\r' }) {
-                trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }.map { part ->
-                    PosterTimedWord(part, start, end)
-                }
+            val parts = splitPosterTokens(w.text)
+            if (parts.isEmpty()) {
+                emptyList()
+            } else if (parts.size == 1) {
+                listOf(PosterTimedWord(parts[0], start, end))
             } else {
-                listOf(PosterTimedWord(trimmed, start, end))
+                val totalSpan = (end - start).toDouble()
+                val weights = parts.map { it.length + 1.5 }
+                val totalWeight = weights.sum().coerceAtLeast(1.0)
+                var cursor = start.toDouble()
+                parts.mapIndexed { idx, part ->
+                    val partStart = if (idx == 0) start else cursor.toLong().coerceIn(start, end - 1L)
+                    val len = (totalSpan * weights[idx] / totalWeight).coerceAtLeast(1.0)
+                    cursor += len
+                    val partEnd = if (idx == parts.lastIndex) end else cursor.toLong().coerceIn(partStart + 1L, end)
+                    PosterTimedWord(part, partStart, partEnd)
+                }
             }
         }
     }
-    val rawTokens = line.text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-    val words = if (rawTokens.size == 1 && rawTokens[0].length > 8 && !posterSplitsIntoLetters(rawTokens[0])) {
-        val breaker = BreakIterator.getWordInstance()
-        breaker.setText(line.text)
-        buildList {
-            var s = breaker.first()
-            var e = breaker.next()
-            while (e != BreakIterator.DONE) {
-                val tok = line.text.substring(s, e).trim()
-                if (tok.isNotEmpty()) add(tok)
-                s = e
-                e = breaker.next()
-            }
-        }.ifEmpty { rawTokens }
-    } else {
-        rawTokens
-    }
+    val words = splitPosterTokens(line.text)
     if (words.isEmpty()) return emptyList()
     val lineEnd = (line.sungUntilMs ?: line.timingSource?.endMs ?: nextStartMs ?: (line.timeMs + 4_000L))
         .coerceAtLeast(line.timeMs + 600L)
@@ -516,9 +582,114 @@ internal fun posterInterludesOf(
 internal fun posterOverlapsOf(
     entries: List<PosterLineEntry>,
     ends: LongArray,
-    enterAts: LongArray,
+    @Suppress("UNUSED_PARAMETER") enterAts: LongArray,
 ): BooleanArray = BooleanArray(entries.size) { i ->
-    i < entries.lastIndex && ends[i] - 100L > enterAts[i + 1]
+    if (i >= entries.lastIndex) {
+        false
+    } else {
+        val cur = entries[i]
+        val next = entries[i + 1]
+        val crossVoice = next.isBackground || cur.isBackground || next.line.alignment != cur.line.alignment
+        val toleranceMs = if (crossVoice) 100L else 250L
+        ends[i] - toleranceMs > next.line.timeMs
+    }
+}
+
+/**
+ * Optimal balanced multi-line wrapper for Poster lyrics.
+ * Minimizes row width raggedness and penalizes single-word orphans so portrait
+ * and landscape sentences divide evenly across vertical rows instead of cramping
+ * onto one line or stranding a lone word on the final row.
+ */
+internal fun balancedPosterWrap(
+    wordWidths: FloatArray,
+    space: Float,
+    fitWidth: Float,
+): IntArray {
+    val n = wordWidths.size
+    if (n == 0) return IntArray(0)
+    if (n == 1) return IntArray(1) { 0 }
+    if (n > 40) {
+        val rows = IntArray(n)
+        var x = 0f
+        var row = 0
+        for (i in 0 until n) {
+            val w = wordWidths[i]
+            if (x > 0f && x + w > fitWidth) {
+                x = 0f
+                row++
+            }
+            rows[i] = row
+            x += w + space
+        }
+        return rows
+    }
+
+    val safeFit = fitWidth.coerceAtLeast(1f)
+    val dp = FloatArray(n + 1) { Float.POSITIVE_INFINITY }
+    val nextBreak = IntArray(n) { n }
+    dp[n] = 0f
+
+    for (i in n - 1 downTo 0) {
+        var width = 0f
+        for (j in i until n) {
+            width += wordWidths[j] + if (j > i) space else 0f
+            if (j > i && width > fitWidth) break
+            val slack = ((fitWidth - width).coerceAtLeast(0f)) / safeFit
+            val isLastRow = j == n - 1
+            val isOrphanLast = isLastRow && i == j && i > 0
+            val rowCost = when {
+                isOrphanLast -> slack * slack * 1.15f + 0.14f
+                isLastRow -> slack * slack * 0.50f + 0.05f
+                else -> slack * slack + 0.06f
+            }
+            val total = rowCost + dp[j + 1]
+            if (total < dp[i]) {
+                dp[i] = total
+                nextBreak[i] = j + 1
+            }
+        }
+        if (!dp[i].isFinite()) {
+            dp[i] = 1f + dp[i + 1]
+            nextBreak[i] = i + 1
+        }
+    }
+
+    val rows = IntArray(n)
+    var row = 0
+    var i = 0
+    while (i < n) {
+        val end = nextBreak[i].coerceIn(i + 1, n)
+        for (k in i until end) rows[k] = row
+        row++
+        i = end
+    }
+    return rows
+}
+
+/**
+ * Computes a live GPU scale factor (<= 1f) so stacked concurrent Poster voices
+ * (e.g. a 2nd voice or backing vocal entering mid-line) fit strictly inside
+ * [containerHeightPx] with zero clipping.
+ */
+internal fun posterStackFitScale(
+    heights: FloatArray,
+    holds: FloatArray,
+    gapPx: Float,
+    containerHeightPx: Float,
+): Float {
+    if (containerHeightPx <= 0f || heights.isEmpty()) return 1f
+    var total = 0f
+    var active = 0
+    for (i in heights.indices) {
+        val hold = holds.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+        if (hold <= 0.001f) continue
+        if (active > 0) total += gapPx * hold
+        total += heights[i] * hold
+        active++
+    }
+    if (total <= containerHeightPx) return 1f
+    return (containerHeightPx / total).coerceIn(0.35f, 1f)
 }
 
 internal fun posterExitTimes(
@@ -768,16 +939,22 @@ private fun measurePosterLine(
     val subGap = with(density) { 6.dp.toPx() }
     if (words.isEmpty()) return PosterLineCells(emptyList(), 0f, maxWidth, side, emptyList(), subGap)
 
-    val subFloorPx = minOf(with(density) { 13.sp.toPx() }, basePx * 0.65f)
-    val subPx = (basePx * 0.3f).coerceIn(subFloorPx, with(density) { 19.sp.toPx() })
     val align = when (side) {
         PosterLineSide.LEFT -> TextAlign.Left
         PosterLineSide.CENTER -> TextAlign.Center
         PosterLineSide.RIGHT -> TextAlign.Right
     }
-    val fitWidth = (maxWidth * 0.91f).coerceAtLeast(1f)
+    val fitWidth = (maxWidth * 0.94f).coerceAtLeast(1f)
     val subWidth = fitWidth.roundToInt().coerceAtLeast(1)
-    val subs = listOfNotNull(entry.subText?.let { it to entry.subAlpha }).map { (text, alpha) ->
+    val subEntry = entry.subText?.let { it to entry.subAlpha }
+    val subLiftPx = with(density) { 14.dp.toPx() }
+    val subMinFloorPx = with(density) { 13.sp.toPx() }
+    val subMaxPx = with(density) { 22.sp.toPx() }
+
+    fun measureSubs(candidateBase: Float): List<PosterSubCell> {
+        val (text, alpha) = subEntry ?: return emptyList()
+        val subFloorPx = minOf(subMinFloorPx, candidateBase * 0.65f)
+        val subPx = (candidateBase * 0.32f).coerceIn(subFloorPx, subMaxPx)
         val style = TextStyle(
             fontFamily = fontFamily,
             fontSize = with(density) { subPx.toSp() },
@@ -795,85 +972,108 @@ private fun measurePosterLine(
             overflow = TextOverflow.Ellipsis,
             constraints = Constraints(maxWidth = subWidth),
         )
-        PosterSubCell(layout, alpha, with(density) { 14.dp.toPx() })
+        return listOf(PosterSubCell(layout, alpha, subLiftPx))
     }
-    val subsHeight = subs.sumOf { it.layout.size.height } + subs.size * subGap
-    val lineHeightBudget = (maxHeight - subsHeight).coerceAtLeast(maxHeight * 0.60f)
 
     val scales = posterWordScales(words.map { it.text })
     fun style(i: Int, base: Float) =
         posterExpressiveType(with(density) { (base * scales[i]).toSp() }, fontFamily, FontWeight.Bold).copy(color = color)
 
-    val minBasePx = minOf(basePx, with(density) { 12.sp.toPx() })
-    var base = basePx
-    var attempt = 0
-    while (true) {
+    class LineFit(
+        val base: Float,
+        val space: Float,
+        val wholes: List<androidx.compose.ui.text.TextLayoutResult>,
+        val rows: IntArray,
+        val subs: List<PosterSubCell>,
+        val fits: Boolean,
+    )
+
+    fun evaluate(candidateBase: Float): LineFit {
+        val subs = measureSubs(candidateBase)
+        val subsHeight = subs.sumOf { it.layout.size.height } + subs.size * subGap
+        val lineHeightBudget = (maxHeight - subsHeight).coerceAtLeast(maxHeight * 0.60f)
         val wholes = words.mapIndexed { i, w ->
-            measurer.measure(w.text, style(i, base), maxLines = 1, softWrap = false, constraints = Constraints())
+            measurer.measure(w.text, style(i, candidateBase), maxLines = 1, softWrap = false, constraints = Constraints())
         }
-        val space = base * 0.26f
-        val rows = IntArray(words.size)
-        var x = 0f
-        var row = 0
+        val space = candidateBase * 0.26f
+        val wordWidths = FloatArray(words.size) { i -> wholes[i].size.width.toFloat() }
+        val rows = balancedPosterWrap(wordWidths, space, fitWidth)
+        var row = -1
         var rowHeight = 0f
         var total = 0f
         var widest = 0f
         wholes.forEachIndexed { i, layout ->
-            val ww = layout.size.width.toFloat()
-            if (x > 0f && x + ww > fitWidth) {
+            val ww = wordWidths[i]
+            val r = rows[i]
+            if (row != -1 && r != row) {
                 total += rowHeight * 0.98f
                 rowHeight = 0f
-                x = 0f
-                row++
             }
-            rows[i] = row
-            x += ww + space
+            row = r
             rowHeight = max(rowHeight, layout.size.height.toFloat())
             widest = max(widest, ww)
         }
         total += rowHeight
-        val atFloor = base <= minBasePx + 0.5f
-        if ((widest <= fitWidth && total <= lineHeightBudget) || (widest <= fitWidth && atFloor) || attempt >= 14) {
-            var charStart = 0
-            val graphemes = BreakIterator.getCharacterInstance()
-            val cells = words.mapIndexed { i, w ->
-                val whole = wholes[i]
-                val st = style(i, base)
-                val bounds = letterBounds(w.text, graphemes)
-                val pieces = bounds.size - 1
-                val letters = if (pieces == 1) arrayOf(whole) else Array(pieces) { k ->
-                    measurer.measure(
-                        w.text.substring(bounds[k], bounds[k + 1]),
-                        st,
-                        maxLines = 1,
-                        softWrap = false,
-                        constraints = Constraints(),
-                    )
-                }
-                val letterX = if (pieces == 1) FloatArray(1) else FloatArray(pieces) { k ->
-                    whole.getHorizontalPosition(bounds[k], usePrimaryDirection = true)
-                }
-                val sizePx = base * scales[i]
-                PosterWordCell(
-                    word = w,
-                    letters = letters,
-                    letterX = letterX,
-                    width = whole.size.width.toFloat(),
-                    height = whole.size.height.toFloat(),
-                    baseline = whole.firstBaseline,
-                    rest = if (scales[i] > 1f) 1f / scales[i] else 1f,
-                    sizePx = sizePx,
-                    row = rows[i],
-                    charStart = charStart,
-                    bleed = sizePx * 0.45f + with(density) { 14.dp.toPx() },
-                    rtl = pieces == 1 && posterIsRtlText(w.text),
-                ).also { charStart += pieces }
-            }
-            return PosterLineCells(cells, space, maxWidth, side, subs, subGap, visualOrder(words, rows))
-        }
-        base = (base * 0.88f).coerceAtLeast(minBasePx)
-        attempt++
+        return LineFit(
+            base = candidateBase,
+            space = space,
+            wholes = wholes,
+            rows = rows,
+            subs = subs,
+            fits = widest <= fitWidth && total <= lineHeightBudget,
+        )
     }
+
+    val minBasePx = minOf(basePx, with(density) { 12.sp.toPx() })
+    var bestFit: LineFit? = null
+    binarySearchMaxFit(minBasePx, basePx, iterations = 8) { candidate ->
+        val result = evaluate(candidate)
+        if (result.fits) bestFit = result
+        result.fits
+    }
+    val chosen = bestFit ?: evaluate(minBasePx)
+    val base = chosen.base
+    val space = chosen.space
+    val wholes = chosen.wholes
+    val rows = chosen.rows
+    val subs = chosen.subs
+
+    var charStart = 0
+    val graphemes = BreakIterator.getCharacterInstance()
+    val cells = words.mapIndexed { i, w ->
+        val whole = wholes[i]
+        val st = style(i, base)
+        val bounds = letterBounds(w.text, graphemes)
+        val pieces = bounds.size - 1
+        val letters = if (pieces == 1) arrayOf(whole) else Array(pieces) { k ->
+            measurer.measure(
+                w.text.substring(bounds[k], bounds[k + 1]),
+                st,
+                maxLines = 1,
+                softWrap = false,
+                constraints = Constraints(),
+            )
+        }
+        val letterX = if (pieces == 1) FloatArray(1) else FloatArray(pieces) { k ->
+            whole.getHorizontalPosition(bounds[k], usePrimaryDirection = true)
+        }
+        val sizePx = base * scales[i]
+        PosterWordCell(
+            word = w,
+            letters = letters,
+            letterX = letterX,
+            width = whole.size.width.toFloat(),
+            height = whole.size.height.toFloat(),
+            baseline = whole.firstBaseline,
+            rest = if (scales[i] > 1f) 1f / scales[i] else 1f,
+            sizePx = sizePx,
+            row = rows[i],
+            charStart = charStart,
+            bleed = sizePx * 0.45f + subLiftPx,
+            rtl = pieces == 1 && posterIsRtlText(w.text),
+        ).also { charStart += pieces }
+    }
+    return PosterLineCells(cells, space, maxWidth, side, subs, subGap, visualOrder(words, rows))
 }
 
 private data class PosterLineCacheKey(val index: Int, val subText: String?)
@@ -918,6 +1118,7 @@ internal fun PosterExpressiveLyrics(
     reduceBlur: Boolean,
     modifier: Modifier = Modifier,
     dimAlpha: Float = 0.32f,
+    verticalCenter: Boolean = true,
 ) {
     val density = LocalDensity.current
     val fontFamilyResolver = LocalFontFamilyResolver.current
@@ -975,21 +1176,19 @@ internal fun PosterExpressiveLyrics(
         if (widthPx <= 0f || heightPx <= 0f) return@BoxWithConstraints
 
         val basePx = with(density) { baseSize.toPx() }
-        val stackGapPx = with(density) { 14.dp.toPx() }
+        val stackGapPx = with(density) { 12.dp.toPx() }
+        val verticalFitRatio = if (maxHeight < 150.dp) 0.86f else 0.92f
         val cache = remember(entries, widthPx, heightPx, basePx, color, fontFamily, density.density, density.fontScale) {
             PosterLineCache()
         }
 
         suspend fun measure(cacheKey: PosterLineCacheKey): PosterLineCells = withContext(Dispatchers.Default) {
             val index = cacheKey.index
-            val concurrent = (1 +
-                (if (index > 0 && overlaps[index - 1]) 1 else 0) +
-                (if (index > 1 && overlaps[index - 2] && overlaps[index - 1]) 1 else 0) +
-                (if (overlaps[index]) 1 else 0)).coerceIn(1, 3)
-            val budget = if (concurrent > 1) {
-                ((heightPx * 0.94f - stackGapPx * (concurrent - 1)) / concurrent.toFloat()).coerceAtLeast(1f)
+            val fullBudget = (heightPx * verticalFitRatio).coerceAtLeast(1f)
+            val budget = if (entries[index].isBackground) {
+                (fullBudget * 0.42f).coerceAtLeast(1f)
             } else {
-                (heightPx * 0.94f).coerceAtLeast(1f)
+                fullBudget
             }
             measurePosterLine(
                 TextMeasurer(fontFamilyResolver, density, layoutDirection, 128),
@@ -1032,50 +1231,115 @@ internal fun PosterExpressiveLyrics(
         }
 
         if (shown in entries.indices) {
-            val above = ArrayList<PosterLineCells>()
-            val aboveExits = ArrayList<Long>()
+            class ActiveStackNode(
+                val index: Int,
+                val cells: PosterLineCells,
+                val enterAt: Long,
+                val exitAt: Long?,
+                val overlapsNext: Boolean,
+            )
+
+            val visibleNodes = ArrayList<ActiveStackNode>()
             for (index in first.coerceAtLeast(0)..shown) {
-                key(index) {
-                    val entry = entries[index]
-                    val cacheKey = PosterLineCacheKey(index, entry.subText)
-                    if (!cache.has(cacheKey)) {
-                        LaunchedEffect(cacheKey, cache) {
-                            cache.put(cacheKey, measure(cacheKey), shows = true)
-                        }
+                val entry = entries[index]
+                val cacheKey = PosterLineCacheKey(index, entry.subText)
+                if (!cache.has(cacheKey)) {
+                    LaunchedEffect(cacheKey, cache) {
+                        cache.put(cacheKey, measure(cacheKey), shows = true)
                     }
-                    val cells = cache.cellsFor(cacheKey)
-                    if (cells != null) {
-                        val pushers = above.toList()
-                        val pusherExits = aboveExits.toList()
+                }
+                val cells = cache.cellsFor(cacheKey)
+                if (cells != null) {
+                    visibleNodes += ActiveStackNode(
+                        index = index,
+                        cells = cells,
+                        enterAt = enterAts[index],
+                        exitAt = exitAts[index],
+                        overlapsNext = overlaps[index],
+                    )
+                }
+            }
+
+            // Group contiguous overlapping lines into chains so sequential lines
+            // crossfade in place while true 2nd voices stack and smoothly scale to fit.
+            val chains = ArrayList<List<ActiveStackNode>>()
+            var cursor = 0
+            while (cursor < visibleNodes.size) {
+                val group = ArrayList<ActiveStackNode>()
+                group += visibleNodes[cursor]
+                while (
+                    cursor < visibleNodes.lastIndex &&
+                    visibleNodes[cursor].overlapsNext &&
+                    visibleNodes[cursor + 1].index == visibleNodes[cursor].index + 1
+                ) {
+                    cursor++
+                    group += visibleNodes[cursor]
+                }
+                chains += group
+                cursor++
+            }
+
+            for (chain in chains) {
+                val heightsBuf = FloatArray(chain.size)
+                val holdsBuf = FloatArray(chain.size)
+                chain.forEachIndexed { pos, node ->
+                    key(node.index) {
                         PosterAnimatedLine(
-                            cells = cells,
-                            enterAt = enterAts[index],
-                            exitAt = exitAts[index],
+                            cells = node.cells,
+                            enterAt = node.enterAt,
+                            exitAt = node.exitAt,
                             clock = clock,
                             color = color,
                             dimAlpha = dimAlpha,
                             reduceMotion = reduceMotion,
                             reduceBlur = reduceBlur,
-                            offsetY = { t ->
-                                var y = 0f
-                                for (k in pushers.indices) {
-                                    val holder = pushers[k]
-                                    holder.frameAt(t)
-                                    val hold = if (reduceMotion) {
-                                        if (t < pusherExits[k]) 1f else 0f
-                                    } else {
-                                        1f - smootherstep((t - pusherExits[k]) / POSTER_EXIT_MS)
+                            stackTransform = { t ->
+                                if (chain.size == 1) {
+                                    node.cells.frameAt(t)
+                                    val topY = if (verticalCenter) {
+                                        ((heightPx - node.cells.totalHeight) * 0.5f).coerceAtLeast(0f)
+                                    } else 0f
+                                    PosterLineStackTransform(scale = 1f, topY = topY)
+                                } else {
+                                    for (k in chain.indices) {
+                                        val item = chain[k]
+                                        item.cells.frameAt(t)
+                                        heightsBuf[k] = item.cells.totalHeight
+                                        val enterHold = if (k == 0 || reduceMotion) {
+                                            if (t >= item.enterAt) 1f else 0f
+                                        } else {
+                                            easeOutCubic((t - item.enterAt) / POSTER_ENTER_MS)
+                                        }
+                                        val exit = item.exitAt
+                                        val exitHold = when {
+                                            exit == null -> 1f
+                                            reduceMotion -> if (t < exit) 1f else 0f
+                                            else -> 1f - smootherstep((t - exit) / POSTER_EXIT_MS)
+                                        }
+                                        holdsBuf[k] = (enterHold * exitHold).coerceIn(0f, 1f)
                                     }
-                                    y += (holder.totalHeight + stackGapPx) * hold
+                                    val fitScale = posterStackFitScale(heightsBuf, holdsBuf, stackGapPx, heightPx)
+                                    var totalScaled = 0f
+                                    var activeCount = 0
+                                    for (k in chain.indices) {
+                                        val h = holdsBuf[k]
+                                        if (h <= 0.001f) continue
+                                        if (activeCount > 0) totalScaled += stackGapPx * h * fitScale
+                                        totalScaled += heightsBuf[k] * h * fitScale
+                                        activeCount++
+                                    }
+                                    val baseTop = if (verticalCenter) {
+                                        ((heightPx - totalScaled) * 0.5f).coerceAtLeast(0f)
+                                    } else 0f
+                                    var y = baseTop
+                                    for (k in 0 until pos) {
+                                        y += (heightsBuf[k] + stackGapPx) * holdsBuf[k] * fitScale
+                                    }
+                                    val maxTop = (heightPx - heightsBuf[pos] * fitScale).coerceAtLeast(0f)
+                                    PosterLineStackTransform(scale = fitScale, topY = y.coerceIn(0f, maxTop))
                                 }
-                                y
                             },
                         )
-                        val exit = exitAts[index]
-                        if (overlaps[index] && exit != null) {
-                            above += cells
-                            aboveExits += exit
-                        }
                     }
                 }
             }
@@ -1172,7 +1436,7 @@ private fun PosterInterludeRow(
         }
     }
 
-    val scale = (baseSize.value / 30f).coerceIn(1f, 1.8f)
+    val scale = (minOf(baseSize.value, 52f) / 30f).coerceIn(1f, 1.75f)
     val origin = when (gap.side) {
         PosterLineSide.LEFT -> 0f
         PosterLineSide.CENTER -> 0.5f
@@ -1257,6 +1521,8 @@ private fun PosterInterludeRow(
 
 // ---- Per-Word & Per-Letter Drawing ---------------------------------------------------
 
+private data class PosterLineStackTransform(val scale: Float, val topY: Float)
+
 @Composable
 private fun PosterAnimatedLine(
     cells: PosterLineCells,
@@ -1267,7 +1533,7 @@ private fun PosterAnimatedLine(
     dimAlpha: Float,
     reduceMotion: Boolean,
     reduceBlur: Boolean,
-    offsetY: (Long) -> Float,
+    stackTransform: (Long) -> PosterLineStackTransform,
 ) {
     val density = LocalDensity.current
     val blurIn = with(density) { 10.dp.toPx() }
@@ -1300,7 +1566,7 @@ private fun PosterAnimatedLine(
         val e = enterOf(order, t)
         val out = exitOf(order, t)
         translationX = x - bleed
-        translationY = y + offsetY(t) - bleed + (1f - e) * liftPx * 0.55f - out * out * liftPx * 0.9f
+        translationY = y - bleed + (1f - e) * liftPx * 0.55f - out * out * liftPx * 0.9f
         alpha = (e * (1f - out)).coerceIn(0f, 1f)
         val zoom = if (reduceMotion) 1f else (0.94f + 0.06f * e) * (1f + 0.08f * out)
         scaleX = zoom
@@ -1321,7 +1587,26 @@ private fun PosterAnimatedLine(
         }
     }
 
-    cells.words.forEachIndexed { w, cell ->
+    val sideOriginX = when (cells.side) {
+        PosterLineSide.LEFT -> 0f
+        PosterLineSide.CENTER -> 0.5f
+        PosterLineSide.RIGHT -> 1f
+    }
+
+    // Scale and position the entire line (all words, spaces, and translated sub-lines)
+    // as one rigid block so mid-line 2nd-voice auto-shrink keeps typography intact.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val tr = stackTransform(clock.longValue)
+                scaleX = tr.scale
+                scaleY = tr.scale
+                translationY = tr.topY
+                transformOrigin = TransformOrigin(sideOriginX, 0f)
+            },
+    ) {
+        cells.words.forEachIndexed { w, cell ->
         key(w) {
             val stage = remember(cells, w, clock) { derivedStateOf { cells.stageAt(w, clock.longValue) } }
             val blurring = remember(cells, w, clock, gpuBlur, reduceMotion) {
@@ -1403,6 +1688,7 @@ private fun PosterAnimatedLine(
                     }
                 },
         )
+    }
     }
 }
 

@@ -1,5 +1,6 @@
 package com.music.bitchord.data.smb
 
+import com.music.bitchord.data.AudioFileFormats
 import com.music.bitchord.data.model.Song
 import java.util.Locale
 
@@ -18,10 +19,7 @@ object SmbConfig {
     const val SCHEME = "smb"
     const val DEFAULT_PORT = 445
 
-    val audioExtensions = setOf(
-        "mp3", "m4a", "flac", "ogg", "oga", "opus", "aac", "wav", "wma",
-        "aif", "aiff", "webm", "dsf", "dff", "wv", "ape", "alac",
-    )
+    val audioExtensions: Set<String> = AudioFileFormats.REMOTE_AUDIO_EXTENSIONS
 
     val imageExtensions = setOf("jpg", "jpeg", "png", "webp")
 
@@ -96,95 +94,21 @@ object SmbConfig {
         val discNumber: Int?,
     )
 
-    private val DISC_FOLDER_REGEX = Regex("^(?:disc|cd|disk)\\s*0*(\\d{1,2})$", RegexOption.IGNORE_CASE)
-    private val DISC_TRACK_PREFIX_REGEX = Regex("^(\\d{1,2})-(\\d{2})\\s*[-._\\s]+(.+)$")
-    // Require either an explicit separator (`.`, `-`, `_`) or a zero-padded 2-digit prefix (`01 Title`)
-    // so song titles starting with a number (`21 Guns`, `7 Rings`) are never stripped as track numbers.
-    private val TRACK_PREFIX_REGEX = Regex("^(?:(\\d{1,2})\\s*[.\\-_]\\s*|0(\\d)\\s+)(.+)$")
-
     /**
      * Infers fallback metadata from a share-relative [path] (e.g.
      * `Artist/Album/01 - Track.flac` or `Artist/Album/Disc 1/02 Track.flac`)
-     * when embedded audio tags are missing. Strips leading track numbers so
-     * `"01 - Song.flac"` yields `trackNumber = 1, title = "Song"` instead of
-     * misidentifying `"01"` as the artist.
+     * when embedded audio tags are missing. Delegates to
+     * [RemoteTagMetadata][com.music.bitchord.data.remote.RemoteTagMetadata].
      */
     fun inferPathMetadata(path: String, basePath: String = ""): PathMetadata {
-        val normalizedPath = path.replace('\\', '/').trim('/')
-        val normalizedBase = basePath.replace('\\', '/').trim('/')
-        val relative = if (
-            normalizedBase.isNotEmpty() &&
-            normalizedPath.startsWith("$normalizedBase/", ignoreCase = true)
-        ) {
-            normalizedPath.substring(normalizedBase.length + 1)
-        } else {
-            normalizedPath
-        }
-        val segments = relative.split('/').filter { it.isNotBlank() }
-        val fileName = segments.lastOrNull().orEmpty()
-        val stem = fileName.substringBeforeLast('.', fileName).trim()
-
-        var discFromFile: Int? = null
-        var trackNumber: Int? = null
-        var remainder = stem
-        val discTrackMatch = DISC_TRACK_PREFIX_REGEX.matchEntire(stem)
-        if (discTrackMatch != null) {
-            discFromFile = discTrackMatch.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
-            trackNumber = discTrackMatch.groupValues[2].toIntOrNull()?.takeIf { it > 0 }
-            remainder = discTrackMatch.groupValues[3].trim()
-        } else {
-            val trackMatch = TRACK_PREFIX_REGEX.matchEntire(stem)
-            if (trackMatch != null) {
-                val rawNum = trackMatch.groupValues[1].ifEmpty { trackMatch.groupValues[2] }
-                trackNumber = rawNum.toIntOrNull()?.takeIf { it > 0 }
-                remainder = trackMatch.groupValues[3].trim()
-            }
-        }
-
-        val dashIndex = remainder.indexOf(" - ")
-        val fileArtist: String?
-        val title: String
-        if (dashIndex > 0) {
-            val left = remainder.substring(0, dashIndex).trim()
-            val right = remainder.substring(dashIndex + 3).trim()
-            if (left.isNotEmpty() && right.isNotEmpty() && left.toIntOrNull() == null) {
-                fileArtist = left
-                title = right
-            } else {
-                fileArtist = null
-                title = remainder.ifBlank { stem }
-            }
-        } else {
-            fileArtist = null
-            title = remainder.ifBlank { stem }
-        }
-
-        val dirs = if (segments.size > 1) segments.dropLast(1) else emptyList()
-        var discFromFolder: Int? = null
-        var albumName: String? = null
-        var folderArtist: String? = null
-        if (dirs.isNotEmpty()) {
-            val lastDir = dirs.last()
-            val discMatch = DISC_FOLDER_REGEX.matchEntire(lastDir)
-            if (discMatch != null) {
-                discFromFolder = discMatch.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
-                albumName = dirs.getOrNull(dirs.size - 2)?.trim()?.takeIf { it.isNotBlank() }
-                folderArtist = dirs.getOrNull(dirs.size - 3)?.trim()?.takeIf { it.isNotBlank() }
-            } else {
-                albumName = lastDir.trim().takeIf { it.isNotBlank() }
-                folderArtist = dirs.getOrNull(dirs.size - 2)?.trim()?.takeIf { it.isNotBlank() }
-            }
-        }
-
-        val artist = fileArtist ?: folderArtist
-        val albumArtist = folderArtist ?: fileArtist
+        val m = com.music.bitchord.data.remote.RemoteTagMetadata.inferPathMetadata(path, basePath)
         return PathMetadata(
-            title = title,
-            artist = artist,
-            albumArtist = albumArtist,
-            albumName = albumName,
-            trackNumber = trackNumber,
-            discNumber = discFromFile ?: discFromFolder,
+            title = m.title,
+            artist = m.artist,
+            albumArtist = m.albumArtist,
+            albumName = m.albumName,
+            trackNumber = m.trackNumber,
+            discNumber = m.discNumber,
         )
     }
 

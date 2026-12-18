@@ -1511,6 +1511,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">インタラクティブ歌詞</string>
     <string name="poster_interactive_lyrics_subtitle">Poster 画面で表現豊かなアニメーション歌詞を表示</string>
+    <string name="poster_animated_artwork">モーションアートワーク</string>
+    <string name="poster_animated_artwork_subtitle">Poster のカバー内でモーションアートワークと Spotify Canvas を再生</string>
     <string name="find_a_playlist">プレイリストを検索</string>
     <string name="no_playlists_match">「%1$s」に一致するプレイリストはありません</string>
     <string name="hide_lyrics_preview">歌詞を非表示</string>
@@ -1603,6 +1605,10 @@
     <string name="spatial_audio_on_subtitle">空間オーディオはオンです</string>
     <string name="auto_romanize_lyrics">歌詞を自動的にローマ字表記</string>
     <string name="auto_romanize_lyrics_subtitle">非ラテン文字の歌詞の発音を自動的にローマ字で表示します</string>
+    <string name="auto_translate_lyrics">歌詞を自動翻訳</string>
+    <string name="auto_translate_lyrics_subtitle">外国語の歌詞を読み込んだときに自動的に翻訳します</string>
+    <string name="swap_translated_lyrics">翻訳歌詞を入れ替え</string>
+    <string name="swap_translated_lyrics_subtitle">翻訳やローマ字の歌詞をメインに表示し、原文を下に表示します</string>
     <string name="local_setup_title">ローカル音楽をスキャン</string>
     <string name="local_setup_subtitle">すべてのオーディオフォルダをスキャンするか、特定のフォルダを選択します。</string>
     <string name="local_search_all_folders">すべてのフォルダを検索</string>
@@ -1699,6 +1705,13 @@
     <string name="sort_duration">再生時間</string>
     <string name="sort_sample_rate_label">サンプルレート</string>
     <string name="sort_track_count">曲数</string>
+    <string name="sort_folder_path">フォルダパス</string>
+    <string name="sort_file_size">ファイルサイズ</string>
+    <string name="local_ignore_articles_title">先頭の冠詞を無視</string>
+    <string name="local_ignore_articles_subtitle">ローカル音楽の並び替え時に \"The\"・\"A\"・\"An\" をどう扱うか</string>
+    <string name="local_ignore_articles_off">オフ</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">ディスク %1$d</string>
     <string name="local_open_folder">フォルダを開く</string>
     <string name="export_playlist">プレイリストを書き出す (.m3u8)</string>
@@ -1719,7 +1732,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1940,4 +1957,10 @@
     <string name="drive_over_cellular">モバイルデータで同期</string>
     <string name="drive_over_cellular_subtitle">オフの場合、自動同期は Wi-Fi 接続を待ちます</string>
     <string name="radio">ラジオ</string>
+    <string name="remove_from_queue">再生キューから削除</string>
+    <string name="tape_deck_appearance">テープデッキの外観</string>
+    <string name="tape_deck_whole_reels">横向きでリール全体を表示</string>
+    <string name="tape_deck_whole_reels_subtitle">横向きのとき、画面の端で切らずに2つのリール全体を表示します</string>
+    <string name="tape_deck_reels_level">リールを横一列に並べる</string>
+    <string name="tape_deck_reels_level_subtitle">リール全体をずらさずに同じ高さで並べます</string>
 </resources>

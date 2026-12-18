@@ -9,38 +9,63 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.media3.session.MediaController
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.data.AppUpdateChecker
+import com.music.bitchord.data.model.AutoplayMode
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.ReplayGainMode
+import com.music.bitchord.data.settings.TvLyricsMode
 import com.music.bitchord.data.settings.TvSettings
+import com.music.bitchord.data.settings.effectiveTvLyricsMode
+import com.music.bitchord.data.settings.nextTvLyricsStyle
+import com.music.bitchord.data.settings.tvLyricsStyleLabel
+import com.music.bitchord.data.settings.tvPlayerLayoutSummary
+import com.music.bitchord.playback.refreshAutoplayMode
 import com.music.bitchord.ui.MainViewModel
 import com.music.bitchord.ui.tv.TvAppMark
-import com.music.bitchord.ui.tv.audio.TvSpatialAudioEngine
 import com.music.bitchord.ui.tv.components.TvChromePinned
 import com.music.bitchord.ui.tv.components.TvListHeader
 import com.music.bitchord.ui.tv.components.TvListRow
 import com.music.bitchord.ui.tv.dialogs.TvAboutDialog
 import com.music.bitchord.ui.tv.dialogs.TvEqualizerDialog
 import com.music.bitchord.ui.tv.dialogs.TvLyricsSourcesDialog
+import com.music.bitchord.ui.tv.dialogs.TvPlayerLayoutDialog
 import com.music.bitchord.ui.tv.dialogs.TvRefreshRateDialog
+import com.music.bitchord.ui.tv.dialogs.TvReplayGainDialog
 import com.music.bitchord.ui.tv.dialogs.TvScrobbleDialog
+import com.music.bitchord.ui.tv.dialogs.buildVersionLabel
+import com.music.bitchord.ui.tv.dialogs.replayGainSummary
 import com.music.bitchord.data.settings.TvPlayerStyle
 import com.music.bitchord.ui.tv.dialogs.TvThemeDialog
 import com.music.bitchord.ui.tv.dialogs.TvUpdateDialog
@@ -51,7 +76,7 @@ import com.music.bitchord.ui.tv.theme.TvGlass
 import com.music.bitchord.ui.tv.theme.TvType
 
 // Discord Rich Presence is hidden on TV for now; TvDiscordDialog is kept for when it returns.
-private enum class SettingsSheet { Theme, RefreshRate, Equalizer, Scrobbling, LyricsSources, Update, About }
+private enum class SettingsSheet { Theme, RefreshRate, Equalizer, ReplayGain, PlayerLayout, Scrobbling, LyricsSources, Update, About }
 
 private const val DefaultBlurb = "Playback, sound and display preferences for ReChord on this TV."
 
@@ -63,6 +88,7 @@ private const val DefaultBlurb = "Playback, sound and display preferences for Re
 @Composable
 fun TvSettingsScreen(
     viewModel: MainViewModel,
+    mediaController: MediaController? = null,
     onOpenAccount: () -> Unit,
     onRunSetupAgain: () -> Unit,
     modifier: Modifier = Modifier,
@@ -74,17 +100,29 @@ fun TvSettingsScreen(
     val automix by AppSettings.smartFadeEnabled.collectAsState()
     val crossfade by AppSettings.crossfadeSeconds.collectAsState()
     val autoplay by AppSettings.autoplay.collectAsState()
+    val autoplayMode by AppSettings.autoplayMode.collectAsState()
     val skipSilence by AppSettings.skipSilence.collectAsState()
     val eqEnabled by AppSettings.equalizerEnabled.collectAsState()
-    val spatial by TvSettings.spatialAudioEnabled.collectAsState()
+    val spatial by AppSettings.spatialAudio.collectAsState()
     val loudness by AppSettings.loudnessNormalization.collectAsState()
+    val replayGainMode by AppSettings.replayGainMode.collectAsState()
+    val replayGainPreamp by AppSettings.replayGainPreampDb.collectAsState()
     val syncedLyrics by AppSettings.syncedLyrics.collectAsState()
+    val lyricsStyle by AppSettings.lyricsStyle.collectAsState()
+    val autoTranslateLyrics by AppSettings.autoTranslateLyrics.collectAsState()
+    val autoRomanizeLyrics by AppSettings.autoRomanizeLyrics.collectAsState()
+    val swapTranslatedLyrics by AppSettings.swapTranslatedLyrics.collectAsState()
     val lyricsSources by AppSettings.lyricsSources.collectAsState()
     val canvas by AppSettings.animatedCanvas.collectAsState()
     val lyricsCanvas by TvSettings.tvLyricsCanvasEnabled.collectAsState()
     val nerdStats by AppSettings.showNerdStats.collectAsState()
     val themeId by TvSettings.tvTheme.collectAsState()
     val playerStyle by TvSettings.tvPlayerStyle.collectAsState()
+    val playerLayout by TvSettings.tvPlayerLayout.collectAsState()
+    val explicitLyricsMode by TvSettings.tvLyricsMode.collectAsState()
+    val vinylFullDisc by TvSettings.tvVinylFullDisc.collectAsState()
+    val tapeDeckWholeReels by TvSettings.tvTapeDeckWholeReels.collectAsState()
+    val tapeDeckReelsLevel by TvSettings.tvTapeDeckReelsLevel.collectAsState()
     val uiScale by TvSettings.tvUiScale.collectAsState()
     val refreshRate by TvRefreshRateController.preference.collectAsState()
     val reduceMotion by AppSettings.reduceAnimation.collectAsState()
@@ -97,6 +135,7 @@ fun TvSettingsScreen(
     Row(
         modifier = modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .padding(top = TvDimensions.ContentTop),
     ) {
         Column(
@@ -124,10 +163,30 @@ fun TvSettingsScreen(
             }
         }
 
+        val settingsListState = rememberLazyListState()
+        val fadeSettingsTop by remember { derivedStateOf { settingsListState.canScrollBackward } }
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .weight(0.58f)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .graphicsLayer {
+                    compositingStrategy = if (fadeSettingsTop) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                }
+                .drawWithContent {
+                    drawContent()
+                    if (fadeSettingsTop) {
+                        val frac = (22.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(0.10f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                frac to Color.Black,
+                                1f to Color.Black,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
             contentPadding = PaddingValues(end = TvDimensions.SafeMarginHorizontal, bottom = 38.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -177,6 +236,22 @@ fun TvSettingsScreen(
             }
             item {
                 TvListRow(
+                    title = "Autoplay Algorithm",
+                    value = if (autoplayMode == AutoplayMode.FAMILIAR) "Familiar" else "Discovery",
+                    onFocused = { blurb = "Familiar favors artists and tracks you already love. Discovery branches out to fresh similar music." },
+                    onClick = {
+                        val next = if (autoplayMode == AutoplayMode.FAMILIAR) {
+                            AutoplayMode.DISCOVERY
+                        } else {
+                            AutoplayMode.FAMILIAR
+                        }
+                        AppSettings.setAutoplayMode(next)
+                        mediaController?.refreshAutoplayMode()
+                    },
+                )
+            }
+            item {
+                TvListRow(
                     title = "Skip Silence",
                     value = onOff(skipSilence),
                     onFocused = { blurb = "Skips over silent stretches at the start and end of songs." },
@@ -197,11 +272,8 @@ fun TvSettingsScreen(
                 TvListRow(
                     title = "Spatial Audio",
                     value = onOff(spatial),
-                    onFocused = { blurb = "Widens stereo music using the TV's audio virtualizer, where it has one." },
-                    onClick = {
-                        TvSettings.setSpatialAudioEnabled(!spatial)
-                        TvSpatialAudioEngine.setEnabled(!spatial)
-                    },
+                    onFocused = { blurb = "Expands stereo music into a wider soundstage. Automatically bypassed for Dolby Atmos." },
+                    onClick = { AppSettings.setSpatialAudio(!spatial) },
                 )
             }
             item {
@@ -212,8 +284,74 @@ fun TvSettingsScreen(
                     onClick = { AppSettings.setLoudnessNormalization(!loudness) },
                 )
             }
+            item {
+                TvListRow(
+                    title = "ReplayGain",
+                    value = replayGainSummary(replayGainMode, replayGainPreamp),
+                    onFocused = { blurb = "Balances track or album loudness using embedded ReplayGain tags and preamp." },
+                    onClick = { sheet = SettingsSheet.ReplayGain },
+                )
+            }
 
             item { TvListHeader("Now Playing") }
+            item {
+                TvListRow(
+                    title = "Player Layout",
+                    value = tvPlayerLayoutSummary(
+                        playerLayout,
+                        vinylFullDisc,
+                        tapeDeckWholeReels,
+                        tapeDeckReelsLevel,
+                    ),
+                    onFocused = { blurb = "Choose Default, Vinyl turntable, Poster artwork, or Tape deck layout for Now Playing." },
+                    onClick = { sheet = SettingsSheet.PlayerLayout },
+                )
+            }
+            item {
+                val effectiveLyrics = effectiveTvLyricsMode(playerLayout, explicitLyricsMode)
+                TvListRow(
+                    title = "Lyrics Display",
+                    value = effectiveLyrics.label,
+                    onFocused = { blurb = "Switch right-side lyrics between Normal scrolling and large Interactive lyrics on any layout." },
+                    onClick = {
+                        TvSettings.setTvLyricsMode(
+                            if (effectiveLyrics == TvLyricsMode.NORMAL) TvLyricsMode.INTERACTIVE else TvLyricsMode.NORMAL,
+                        )
+                    },
+                )
+            }
+            item {
+                TvListRow(
+                    title = "Lyrics Style",
+                    value = tvLyricsStyleLabel(lyricsStyle),
+                    onFocused = { blurb = "Choose the highlight effect for Normal scrolling lyrics: Rise & Glow, Wave, Word Lift, or Plain." },
+                    onClick = { AppSettings.setLyricsStyle(nextTvLyricsStyle(lyricsStyle, 1)) },
+                )
+            }
+            item {
+                TvListRow(
+                    title = "Auto-Translate Lyrics",
+                    value = onOff(autoTranslateLyrics),
+                    onFocused = { blurb = "Automatically translates foreign-language lyrics when a song loads." },
+                    onClick = { AppSettings.setAutoTranslateLyrics(!autoTranslateLyrics) },
+                )
+            }
+            item {
+                TvListRow(
+                    title = "Auto-Romanize Lyrics",
+                    value = onOff(autoRomanizeLyrics),
+                    onFocused = { blurb = "Automatically shows romanized pronunciation for non-Latin lyrics." },
+                    onClick = { AppSettings.setAutoRomanizeLyrics(!autoRomanizeLyrics) },
+                )
+            }
+            item {
+                TvListRow(
+                    title = "Swap Translated Lyrics",
+                    value = onOff(swapTranslatedLyrics),
+                    onFocused = { blurb = "Shows translated or romanized lyrics large as the main text with the original smaller underneath." },
+                    onClick = { AppSettings.setSwapTranslatedLyrics(!swapTranslatedLyrics) },
+                )
+            }
             item {
                 TvListRow(
                     title = "Synced Lyrics",
@@ -316,7 +454,7 @@ fun TvSettingsScreen(
             item {
                 TvListRow(
                     title = "Scrobbling",
-                    onFocused = { blurb = "Last.fm and ListenBrainz." },
+                    onFocused = { blurb = "ListenBrainz." },
                     onClick = { sheet = SettingsSheet.Scrobbling },
                 )
             }
@@ -342,7 +480,7 @@ fun TvSettingsScreen(
             item {
                 TvListRow(
                     title = "About",
-                    value = BuildConfig.VERSION_NAME,
+                    value = buildVersionLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILD_NUMBER),
                     onFocused = { blurb = DefaultBlurb },
                     onClick = { sheet = SettingsSheet.About },
                 )
@@ -354,6 +492,8 @@ fun TvSettingsScreen(
         SettingsSheet.Theme -> TvThemeDialog(onDismiss = { sheet = null })
         SettingsSheet.RefreshRate -> TvRefreshRateDialog(onDismiss = { sheet = null })
         SettingsSheet.Equalizer -> TvEqualizerDialog(onDismiss = { sheet = null })
+        SettingsSheet.ReplayGain -> TvReplayGainDialog(onDismiss = { sheet = null })
+        SettingsSheet.PlayerLayout -> TvPlayerLayoutDialog(onDismiss = { sheet = null })
         SettingsSheet.Scrobbling -> TvScrobbleDialog(onDismiss = { sheet = null })
         SettingsSheet.LyricsSources -> TvLyricsSourcesDialog(onDismiss = { sheet = null })
         SettingsSheet.Update -> update?.let { TvUpdateDialog(update = it, onDismiss = { sheet = null }) }

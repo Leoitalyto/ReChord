@@ -3,6 +3,7 @@ package com.music.bitchord.playback
 import com.music.bitchord.data.model.PlaybackSourceType
 import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.isManualQueue
 import java.util.UUID
 
 /**
@@ -66,6 +67,14 @@ object QueueTimeline {
             emptyList()
         }
 
+    private fun upcomingAppendQueue(timeline: List<Song>, currentIndex: Int): List<Song> =
+        if (currentIndex in timeline.indices) {
+            timeline.subList(currentIndex + 1, timeline.size)
+                .filter { it.queueTier == QueueTier.APPEND_QUEUE }
+        } else {
+            emptyList()
+        }
+
     private fun Song.from(source: QueueSource): Song = copy(
         playbackSource = source.title,
         playbackSourceType = source.type,
@@ -75,7 +84,8 @@ object QueueTimeline {
     /**
      * Constructs an interleaved queue for starting a Context (Album, Playlist, Artist):
      *
-     * Invariant: [Preceding Context] + [Selected Track] + [Preserved USER_QUEUE] + [Following Context Tracks].
+     * Invariant: [Preceding Context] + [Selected Track] + [Preserved USER_QUEUE] +
+     * [Following Context Tracks] + [Preserved APPEND_QUEUE].
      * Playback starts at [ContextQueueResult.startIndex] (= precedingContext.size). Preceding tracks
      * remain in history for backward navigation and loop around under repeat-all.
      */
@@ -89,6 +99,7 @@ object QueueTimeline {
         if (newContextSongs.isEmpty()) return ContextQueueResult(emptyList(), 0)
 
         val upcomingUserQueue = upcomingUserQueue(currentTimeline, currentIndex)
+        val upcomingAppendQueue = upcomingAppendQueue(currentTimeline, currentIndex)
         val contextEntries = newContextSongs.map { it.from(contextSource).asQueueEntry(QueueTier.CONTEXT) }
 
         val safeIndex = selectedIndex.coerceIn(contextEntries.indices)
@@ -97,7 +108,7 @@ object QueueTimeline {
         val followingContext = contextEntries.subList(safeIndex + 1, contextEntries.size)
 
         return ContextQueueResult(
-            timeline = precedingContext + listOf(selected) + upcomingUserQueue + followingContext,
+            timeline = precedingContext + listOf(selected) + upcomingUserQueue + followingContext + upcomingAppendQueue,
             startIndex = precedingContext.size,
         )
     }
@@ -105,7 +116,7 @@ object QueueTimeline {
     /**
      * Constructs a queue for playing a one-off song (from Search, Home, Explore):
      *
-     * Invariant: [Tapped Track] + [Preserved USER_QUEUE].
+     * Invariant: [Tapped Track] + [Preserved USER_QUEUE] + [Preserved APPEND_QUEUE].
      */
     fun buildOneOffQueue(
         currentTimeline: List<Song>,
@@ -114,7 +125,8 @@ object QueueTimeline {
         source: QueueSource,
     ): List<Song> =
         listOf(tappedSong.from(source).asQueueEntry(QueueTier.CONTEXT)) +
-            upcomingUserQueue(currentTimeline, currentIndex)
+            upcomingUserQueue(currentTimeline, currentIndex) +
+            upcomingAppendQueue(currentTimeline, currentIndex)
 
     /**
      * Constructs a single-song playback timeline for Listen Together mode:
@@ -139,7 +151,8 @@ object QueueTimeline {
      *
      * Invariant:
      * - "Play Next" (isNext = true) inserts at the head of USER_QUEUE (immediately after currentIndex).
-     * - "Add to Queue" (isNext = false) inserts at the tail of USER_QUEUE (ahead of CONTEXT and AUTOPLAY).
+     * - "Add to Queue" (isNext = false) inserts at the end of CONTEXT and APPEND_QUEUE,
+     *   immediately before the first AUTOPLAY track (or at the end of the timeline if none).
      */
     fun findUserQueueInsertionIndex(
         timeline: List<Song>,
@@ -150,7 +163,7 @@ object QueueTimeline {
         val start = (currentIndex + 1).coerceIn(0, timeline.size)
         if (isNext) return start
         for (i in start until timeline.size) {
-            if (timeline[i].queueTier != QueueTier.USER_QUEUE) return i
+            if (timeline[i].queueTier == QueueTier.AUTOPLAY) return i
         }
         return timeline.size
     }
@@ -162,11 +175,16 @@ object QueueTimeline {
      * 1. Backward or same track ([targetIndex] <= [currentIndex]): pure seek.
      * 2. [QueueTier.CONTEXT]:
      *    - If no [QueueTier.USER_QUEUE] items were crossed: pure seek preserving timeline and all following items.
-     *    - If [QueueTier.USER_QUEUE] items were crossed (Option B): all unplayed [QueueTier.USER_QUEUE] items
-     *      are pinned contiguously immediately after target; preceding context items remain in history.
-     * 3. [QueueTier.USER_QUEUE]: Bypassed manual queue items are pruned; subsequent user queue and context follow.
-     * 4. [QueueTier.AUTOPLAY]: Target is promoted to [QueueTier.CONTEXT] (station pivot); future user queue is
-     *    preserved behind it; old context and bypassed autoplay are dropped.
+     *    - If [QueueTier.USER_QUEUE] items were crossed: all unplayed [QueueTier.USER_QUEUE] items
+     *      are pinned contiguously immediately after target; preceding context items remain in history;
+     *      [QueueTier.APPEND_QUEUE] stays after following context and before autoplay.
+     * 3. [QueueTier.USER_QUEUE]: Bypassed manual queue items are pruned; subsequent user queue, context,
+     *    append queue, and autoplay follow.
+     * 4. [QueueTier.APPEND_QUEUE]: If no manual queue items were crossed, pure seek (bypassed context
+     *    stays in history). Otherwise bypassed manual queue items are pruned while bypassed context
+     *    remains in history, followed by target, subsequent append queue, and autoplay.
+     * 5. [QueueTier.AUTOPLAY]: Target is promoted to [QueueTier.CONTEXT] (station pivot); future user queue
+     *    and append queue are preserved behind it; old context and bypassed autoplay are dropped.
      */
     fun computeJumpOrder(
         tiers: List<QueueTier>,
@@ -195,13 +213,17 @@ object QueueTimeline {
                 } else {
                     val precedingHistory = (0..currentIndex).toList()
                     val bypassedContext = (currentIndex + 1 until targetIndex).filter { tiers[it] == QueueTier.CONTEXT }
+                    val crossedAppend = (currentIndex + 1 until targetIndex).filter { tiers[it] == QueueTier.APPEND_QUEUE }
                     val target = listOf(targetIndex)
                     val followingUserQueue = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.USER_QUEUE }
                     val allUpcomingUserQueue = crossedUserQueue + followingUserQueue
                     val followingContext = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.CONTEXT }
+                    val followingAppend = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.APPEND_QUEUE }
+                    val allUpcomingAppend = crossedAppend + followingAppend
                     val followingAutoplay = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.AUTOPLAY }
 
-                    val order = precedingHistory + bypassedContext + target + allUpcomingUserQueue + followingContext + followingAutoplay
+                    val order = precedingHistory + bypassedContext + target +
+                        allUpcomingUserQueue + followingContext + allUpcomingAppend + followingAutoplay
                     val newTarget = precedingHistory.size + bypassedContext.size
                     JumpOrderPlan(isPureSeek = false, newOrderIndices = order, newTargetIndex = newTarget)
                 }
@@ -211,18 +233,41 @@ object QueueTimeline {
                 val target = listOf(targetIndex)
                 val subsequentUserQueue = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.USER_QUEUE }
                 val upcomingContext = (currentIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.CONTEXT }
+                val upcomingAppend = (currentIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.APPEND_QUEUE }
                 val upcomingAutoplay = (currentIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.AUTOPLAY }
 
-                val order = history + target + subsequentUserQueue + upcomingContext + upcomingAutoplay
+                val order = history + target + subsequentUserQueue + upcomingContext + upcomingAppend + upcomingAutoplay
                 JumpOrderPlan(isPureSeek = false, newOrderIndices = order, newTargetIndex = history.size)
+            }
+            QueueTier.APPEND_QUEUE -> {
+                val crossedManual = (currentIndex + 1 until targetIndex).filter { tiers[it].isManualQueue() }
+                if (crossedManual.isEmpty()) {
+                    JumpOrderPlan(
+                        isPureSeek = true,
+                        newOrderIndices = tiers.indices.toList(),
+                        newTargetIndex = targetIndex,
+                    )
+                } else {
+                    val history = (0..currentIndex).toList()
+                    val bypassedContext = (currentIndex + 1 until targetIndex).filter { tiers[it] == QueueTier.CONTEXT }
+                    val target = listOf(targetIndex)
+                    val subsequentAppend = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.APPEND_QUEUE }
+                    val followingContext = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.CONTEXT }
+                    val followingAutoplay = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.AUTOPLAY }
+
+                    val order = history + bypassedContext + target + subsequentAppend + followingContext + followingAutoplay
+                    val newTarget = history.size + bypassedContext.size
+                    JumpOrderPlan(isPureSeek = false, newOrderIndices = order, newTargetIndex = newTarget)
+                }
             }
             QueueTier.AUTOPLAY -> {
                 val history = (0..currentIndex).toList()
                 val target = listOf(targetIndex)
                 val preservedUserQueue = (currentIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.USER_QUEUE }
+                val preservedAppendQueue = (currentIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.APPEND_QUEUE }
                 val subsequentAutoplay = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.AUTOPLAY }
 
-                val order = history + target + preservedUserQueue + subsequentAutoplay
+                val order = history + target + preservedUserQueue + preservedAppendQueue + subsequentAutoplay
                 JumpOrderPlan(isPureSeek = false, newOrderIndices = order, newTargetIndex = history.size, promoteTargetToContext = true)
             }
         }
@@ -256,24 +301,31 @@ object QueueTimeline {
         }
     }
 
-    /** Indices of the upcoming USER_QUEUE rows — what "Clear" removes. Context and AutoPlay stay. */
-    fun upcomingUserQueueIndices(tiers: List<QueueTier>, currentIndex: Int): List<Int> =
-        ((currentIndex + 1).coerceAtLeast(0) until tiers.size).filter { tiers[it] == QueueTier.USER_QUEUE }
+    /** Indices of upcoming manual queue rows (Play Next, Add to Queue, or a single tier). Context and AutoPlay stay. */
+    fun upcomingUserQueueIndices(
+        tiers: List<QueueTier>,
+        currentIndex: Int,
+        tier: QueueTier? = null,
+    ): List<Int> =
+        ((currentIndex + 1).coerceAtLeast(0) until tiers.size).filter { idx ->
+            if (tier != null) tiers[idx] == tier else tiers[idx].isManualQueue()
+        }
 
     /**
-     * Indices of played USER_QUEUE rows to prune once playback has moved into CONTEXT, so repeat-all
-     * only cycles the context. Empty while a hand-queued track (or AutoPlay) is the one playing.
+     * Indices of played manual queue rows (USER_QUEUE / APPEND_QUEUE) to prune once playback has
+     * moved into CONTEXT, so repeat-all only cycles the context. Empty while a hand-queued track
+     * (or AutoPlay) is the one playing.
      */
     fun playedUserQueueIndices(tiers: List<QueueTier>, currentIndex: Int): List<Int> {
         if (currentIndex !in tiers.indices || currentIndex == 0) return emptyList()
         if (tiers[currentIndex] != QueueTier.CONTEXT) return emptyList()
-        return (0 until currentIndex).filter { tiers[it] == QueueTier.USER_QUEUE }
+        return (0 until currentIndex).filter { tiers[it].isManualQueue() }
     }
 
     /**
-     * The order a queue goes in when it is started while shuffle is on: the picked track leads, the
-     * listener's own queue stays pinned in order behind it, and the context and AutoPlay sections are
-     * each shuffled among themselves.
+     * The order a queue goes in when it is started while shuffle is on: the picked track leads,
+     * Play Next stays pinned behind it, context is shuffled, Added to Queue stays pinned after
+     * context, and AutoPlay is shuffled at the tail.
      */
     fun shuffledStartingOrder(songs: List<Song>, startIndex: Int): List<Song> {
         if (songs.isEmpty()) return songs
@@ -282,28 +334,31 @@ object QueueTimeline {
         return listOf(songs[at]) +
             rest.filter { it.queueTier == QueueTier.USER_QUEUE } +
             rest.filter { it.queueTier == QueueTier.CONTEXT }.shuffled() +
+            rest.filter { it.queueTier == QueueTier.APPEND_QUEUE } +
             rest.filter { it.queueTier == QueueTier.AUTOPLAY }.shuffled()
     }
 
     /**
-     * Shuffle applied to what is still to come: USER_QUEUE is never shuffled, CONTEXT and AUTOPLAY
-     * are shuffled within their own sections. Returned as a permutation of indices into [upcoming].
+     * Shuffle applied to what is still to come: USER_QUEUE and APPEND_QUEUE are never shuffled,
+     * CONTEXT and AUTOPLAY are shuffled within their own sections.
      */
     fun shuffledUpcomingOrder(upcoming: List<QueueTier>): List<Int> {
         val user = upcoming.indices.filter { upcoming[it] == QueueTier.USER_QUEUE }
         val context = upcoming.indices.filter { upcoming[it] == QueueTier.CONTEXT }
+        val append = upcoming.indices.filter { upcoming[it] == QueueTier.APPEND_QUEUE }
         val autoplay = upcoming.indices.filter { upcoming[it] == QueueTier.AUTOPLAY }
         return user + avoidIdentityShuffle(context, context.shuffled()) +
-            avoidIdentityShuffle(autoplay, autoplay.shuffled())
+            append + avoidIdentityShuffle(autoplay, autoplay.shuffled())
     }
 
     /**
-     * A permutation that puts restored upcoming rows back in their sections — user queue, then
-     * context, then AutoPlay — keeping the order [restored] gave them within each.
+     * A permutation that puts restored upcoming rows back in their sections — Play Next, then
+     * context, then Added to Queue, then AutoPlay — keeping the order [restored] gave them within each.
      */
     fun sectionedOrder(restored: List<Int>, upcoming: List<QueueTier>): List<Int> =
         restored.filter { upcoming[it] == QueueTier.USER_QUEUE } +
             restored.filter { upcoming[it] == QueueTier.CONTEXT } +
+            restored.filter { upcoming[it] == QueueTier.APPEND_QUEUE } +
             restored.filter { upcoming[it] == QueueTier.AUTOPLAY }
 
     /**

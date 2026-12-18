@@ -2,8 +2,10 @@ package com.music.bitchord.playback
 
 import androidx.media3.common.Player
 import com.music.bitchord.data.listentogether.PartyTrack
+import com.music.bitchord.data.model.PlaybackSourceType
 import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.isManualQueue
 
 /**
  * The tier of the queue row at [index]. The functions below take this as a
@@ -63,18 +65,56 @@ object QueueCoordinator {
     ): Int = QueueTimeline.findUserQueueInsertionIndex(timeline, currentIndex, isNext)
 
     /**
-     * Clears only the upcoming USER_QUEUE items from the player's timeline.
+     * Live-player overload of [findUserQueueInsertionIndex] that also respects Repeat-All
+     * next-cycle bounded context rows (`contextCycleId > activeCycleId`), ensuring "Add to Queue"
+     * lands after the active cycle and ahead of both next-cycle context and AutoPlay.
+     */
+    fun findUserQueueInsertionIndex(player: Player, isNext: Boolean): Int {
+        val count = player.mediaItemCount
+        if (count == 0) return 0
+        val currentIndex = player.currentMediaItemIndex
+        val start = (currentIndex + 1).coerceIn(0, count)
+        if (isNext) return start
+        val activeCycleId = player.currentMediaItem?.contextCycleId
+            ?: (start until count)
+                .mapNotNull { idx ->
+                    val item = player.getMediaItemAt(idx)
+                    if (item.queueTier == QueueTier.CONTEXT) item.contextCycleId else null
+                }
+                .minOrNull()
+        for (i in start until count) {
+            val item = player.getMediaItemAt(i)
+            val tier = item.queueTier
+            if (tier == QueueTier.AUTOPLAY) return i
+            if (tier == QueueTier.CONTEXT && activeCycleId != null) {
+                val cycle = item.contextCycleId
+                if (cycle != null && cycle > activeCycleId) return i
+            }
+        }
+        return count
+    }
+
+    /**
+     * Clears upcoming manual queue items from the player's timeline.
+     * When [tier] is null, clears both [QueueTier.USER_QUEUE] and [QueueTier.APPEND_QUEUE];
+     * otherwise clears only [tier].
      *
      * Invariant: CONTEXT and AUTOPLAY tracks are completely untouched.
      */
-    fun clearUserQueue(player: Player, tierAt: (Int) -> QueueTier = player::queueTierAt) {
+    fun clearUserQueue(
+        player: Player,
+        tierAt: (Int) -> QueueTier = player::queueTierAt,
+        tier: QueueTier? = null,
+    ) {
         val currentIndex = player.currentMediaItemIndex
         val count = player.mediaItemCount
         if (count == 0) return
 
         val userQueueIndices = mutableListOf<Int>()
         for (i in (currentIndex + 1) until count) {
-            if (tierAt(i) == QueueTier.USER_QUEUE) {
+            val itemTier = tierAt(i)
+            val matches = if (tier != null) itemTier == tier else itemTier.isManualQueue()
+            if (matches) {
                 userQueueIndices.add(i)
             }
         }
@@ -113,7 +153,7 @@ object QueueCoordinator {
 
         val playedIndices = mutableListOf<Int>()
         for (i in 0 until currentIndex) {
-            if (tierAt(i) == QueueTier.USER_QUEUE) {
+            if (tierAt(i).isManualQueue()) {
                 playedIndices.add(i)
             }
         }
@@ -159,6 +199,7 @@ object QueueCoordinator {
         tierAt: (Int) -> QueueTier = player::queueTierAt,
         positionMs: Long = 0L,
         play: Boolean = true,
+        onStationPivot: () -> Unit = {},
     ) {
         val currentIndex = player.currentMediaItemIndex
         val count = player.mediaItemCount
@@ -178,10 +219,35 @@ object QueueCoordinator {
         val newItems = plan.newOrderIndices.map { idx ->
             val item = existingItems[idx]
             if (idx == targetIndex && plan.promoteTargetToContext) {
-                QueueShuffle.withQueueMetadata(item, newTier = QueueTier.CONTEXT)
+                val originalEntryId = item.queueEntryId
+                val originalCanonical = item.canonicalIndex
+                val withSource = runCatching {
+                    val extras = android.os.Bundle(item.mediaMetadata.extras ?: android.os.Bundle()).apply {
+                        if (getString(EXTRA_PLAYBACK_SOURCE).isNullOrBlank()) {
+                            val title = item.mediaMetadata.title?.toString().orEmpty()
+                            if (title.isNotBlank()) putString(EXTRA_PLAYBACK_SOURCE, title)
+                        }
+                        if (getString(EXTRA_PLAYBACK_SOURCE_TYPE).isNullOrBlank()) {
+                            putString(EXTRA_PLAYBACK_SOURCE_TYPE, PlaybackSourceType.QUEUE.name)
+                        }
+                    }
+                    item.buildUpon()
+                        .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build())
+                        .build()
+                }.getOrDefault(item)
+                QueueShuffle.withQueueMetadata(
+                    withSource,
+                    newTier = QueueTier.CONTEXT,
+                    newEntryId = originalEntryId,
+                    newCanonicalIndex = originalCanonical,
+                )
             } else {
                 item
             }
+        }
+
+        if (plan.promoteTargetToContext) {
+            onStationPivot()
         }
 
         // Every plan keeps 0..current as it stands, so only the tail is

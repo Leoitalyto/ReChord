@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,7 +50,9 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.playback.PlayerState
 import com.music.bitchord.playback.playSongs
+import com.music.bitchord.playback.toSong
 import com.music.bitchord.ui.MainViewModel
+import com.music.bitchord.ui.graphics.takeIfKnownArtwork
 import com.music.bitchord.ui.tv.components.ProvideTvComfortScrolling
 import com.music.bitchord.ui.tv.components.TvActivityIndicator
 import com.music.bitchord.ui.tv.components.TvArtwork
@@ -86,6 +89,7 @@ fun TvDetailScreen(
     val detailStack by viewModel.detailStack.collectAsState()
     val page = detailStack.lastOrNull { it.browseId == browseId }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var menuSong by remember { mutableStateOf<Song?>(null) }
 
     val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -94,17 +98,54 @@ fun TvDetailScreen(
         arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
     val reopen = { viewModel.openDetail(browseId, initialTitle, initialSubtitle, initialThumbnailUrl, type) }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (browseId.startsWith("local:") && grants.values.any { it }) {
+            com.music.bitchord.data.LocalLibraryIndex.startScan(context.applicationContext, forceFull = false, silent = false)
+        }
         reopen()
     }
 
-    LaunchedEffect(browseId) { if (page == null) reopen() }
+    LaunchedEffect(browseId) {
+        if (browseId == "local:all" &&
+            com.music.bitchord.data.LocalLibraryIndex.songs.value.isEmpty() &&
+            !com.music.bitchord.data.LocalLibraryIndex.progress.value.isActive &&
+            com.music.bitchord.data.TvUsbMusic.canScanNow(context)
+        ) {
+            com.music.bitchord.data.LocalLibraryIndex.startScan(context.applicationContext, forceFull = false, silent = false)
+        }
+        if (page == null) reopen()
+    }
 
-    val play: (List<Song>, Int) -> Unit = { songs, index ->
-        scope.launch { mediaController?.playSongs(songs, index) }
+    val playWithShuffle: (List<Song>, Int, Boolean) -> Unit = { songs, index, enableShuffle ->
+        scope.launch {
+            val c = mediaController ?: return@launch
+            if (songs.isEmpty()) return@launch
+            val currentTimeline = (0 until c.mediaItemCount).map { idx ->
+                c.getMediaItemAt(idx).toSong()
+            }
+            val sourceTitle = page?.title?.ifBlank { initialTitle } ?: initialTitle
+            val built = com.music.bitchord.playback.QueueCoordinator.buildContextQueue(
+                currentTimeline = currentTimeline,
+                currentIndex = c.currentMediaItemIndex,
+                newContextSongs = songs,
+                selectedIndex = index,
+                contextSource = com.music.bitchord.playback.QueueSource(
+                    title = sourceTitle,
+                    type = com.music.bitchord.data.model.PlaybackSourceType.BROWSE,
+                    id = browseId,
+                ),
+            )
+            if (built.timeline.isNotEmpty()) {
+                if (enableShuffle) com.music.bitchord.playback.QueueShuffle.enableForNextQueue()
+                c.playSongs(built.timeline, built.startIndex)
+            }
+        }
         onNavigateToNowPlaying()
     }
-    val shuffle: (List<Song>) -> Unit = { songs -> if (songs.isNotEmpty()) play(songs.shuffled(), 0) }
+    val play: (List<Song>, Int) -> Unit = { songs, index -> playWithShuffle(songs, index, false) }
+    val shuffle: (List<Song>) -> Unit = { songs ->
+        if (songs.isNotEmpty()) playWithShuffle(songs, songs.indices.random(), true)
+    }
 
     if ((page?.type ?: type) == BrowseType.ARTIST) {
         TvArtistContent(
@@ -183,9 +224,19 @@ private fun TvReleaseContent(
     val scope = rememberCoroutineScope()
     TvChromeScrollEffect(listState)
 
+    val knownArtworkUrl = artworkUrl.takeIfKnownArtwork()
+    val isRootLibrary = page?.browseId in setOf("local:all", "local:downloads", "local:smb", "local:webdav")
+    val localBestArtwork = remember(knownArtworkUrl, isRootLibrary, songs) {
+        if (knownArtworkUrl != null || isRootLibrary) null else com.music.bitchord.data.LocalGroups.bestCover(songs)
+    }
+    val remoteGroupArtwork = com.music.bitchord.ui.components.rememberRemoteGroupArtworkUrl(
+        if (knownArtworkUrl == null && !isRootLibrary && localBestArtwork == null) songs else emptyList(),
+    )
+    val effectiveArtworkUrl = knownArtworkUrl ?: localBestArtwork ?: remoteGroupArtwork
+
     // The cover's colour, washed down from the top of the page.
     val tint = animateColorAsState(
-        targetValue = rememberDominantCardColor(artworkUrl, Color.Transparent),
+        targetValue = rememberDominantCardColor(effectiveArtworkUrl, Color.Transparent),
         animationSpec = tween(500),
         label = "releaseTint",
     )
@@ -209,7 +260,7 @@ private fun TvReleaseContent(
                 TvReleaseHeader(
                     title = title,
                     subtitle = subtitle,
-                    artworkUrl = artworkUrl,
+                    artworkUrl = effectiveArtworkUrl,
                     summary = songs.summary(),
                     description = page?.description,
                     canPlay = songs.isNotEmpty(),
@@ -249,7 +300,7 @@ private fun TvReleaseContent(
                     itemsIndexed(songs, key = { index, song -> "${song.videoId}#$index" }) { index, song ->
                         TvTrackLine(
                             song = song,
-                            number = if (numbered) index + 1 else null,
+                            number = if (numbered) (song.trackNumber?.takeIf { it > 0 } ?: (index + 1)) else null,
                             isCurrent = song.videoId == playingId,
                             isPlaying = isPlaying,
                             divider = index < songs.lastIndex,

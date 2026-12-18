@@ -982,7 +982,10 @@ private fun RecentSearchEntityRow(
         ) {
             Box(Modifier.size(52.dp)) {
                 AsyncImage(
-                    model = entity.artworkUrl,
+                    model = com.music.bitchord.ui.graphics.rememberBrowseArtworkRequest(
+                        entity.artworkUrl.artworkAt(com.music.bitchord.data.model.ROW_ART_PX),
+                        com.music.bitchord.data.model.ROW_ART_PX,
+                    ),
                     contentDescription = null,
                     modifier = Modifier
                         .size(52.dp)

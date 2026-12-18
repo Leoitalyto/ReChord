@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -173,15 +174,18 @@ fun TvApp(
     val update by viewModel.updateAvailable.collectAsState()
     var updateDismissed by remember { mutableStateOf(false) }
 
-    val spatialAudio by TvSettings.spatialAudioEnabled.collectAsState()
-    LaunchedEffect(spatialAudio) {
-        com.music.bitchord.ui.tv.audio.TvSpatialAudioEngine.setEnabled(spatialAudio)
-    }
-
     val signedIn by viewModel.signedIn.collectAsState()
     LaunchedEffect(signedIn) {
         if (!signedIn) {
             TvSettings.wipeAllPins()
+        }
+    }
+
+    val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(Unit) {
+        com.music.bitchord.data.TvUsbMusic.ensureInitialized(appContext)
+        com.music.bitchord.data.LocalLibraryIndex.changes(appContext).collect { change ->
+            com.music.bitchord.data.LocalLibraryIndex.refreshIfConfigured(appContext, change.reason, change.uri)
         }
     }
 
@@ -465,6 +469,7 @@ private fun TvMainShell(
                             )
                             TvDestination.SETTINGS -> TvSettingsScreen(
                                 viewModel = viewModel,
+                                mediaController = mediaController,
                                 onOpenAccount = onOpenAccount,
                                 onRunSetupAgain = onRunSetupAgain,
                             )

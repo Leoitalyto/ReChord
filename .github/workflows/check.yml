@@ -56,7 +56,7 @@ jobs:
           /tmp/usb_stream_test
 
       - name: Run unit tests
-        run: ./gradlew :shared:jvmTest :sharedUi:jvmTest :app:testDevDebugUnitTest --build-cache --max-workers=3
+        run: ./gradlew :shared:jvmTest :sharedUi:jvmTest :app:testDevDebugUnitTest :tv:compileDevDebugKotlin :tv:testDevDebugUnitTest --build-cache --max-workers=3
 
       - name: Upload test reports on failure
         if: failure()
@@ -67,4 +67,5 @@ jobs:
             shared/build/reports/tests/
             sharedUi/build/reports/tests/
             app/build/reports/tests/
+            tv/build/reports/tests/
           if-no-files-found: ignore

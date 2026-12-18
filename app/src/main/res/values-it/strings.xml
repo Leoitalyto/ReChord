@@ -1476,6 +1476,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">Testi interattivi</string>
     <string name="poster_interactive_lyrics_subtitle">Mostra testi animati espressivi nella schermata Poster</string>
+    <string name="poster_animated_artwork">Copertina animata</string>
+    <string name="poster_animated_artwork_subtitle">Riproduci copertine animate e Spotify Canvas nella copertina Poster</string>
     <string name="find_a_playlist">Cerca una playlist</string>
     <string name="no_playlists_match">Nessuna playlist corrisponde a “%1$s”</string>
     <string name="hide_lyrics_preview">Nascondi testo</string>
@@ -1574,6 +1576,10 @@
     <string name="spatial_audio_on_subtitle">Audio spaziale ATTIVO</string>
     <string name="auto_romanize_lyrics">Romanizza automaticamente i testi</string>
     <string name="auto_romanize_lyrics_subtitle">Mostra automaticamente la pronuncia romanizzata per i testi non latini</string>
+    <string name="auto_translate_lyrics">Traduci testi automaticamente</string>
+    <string name="auto_translate_lyrics_subtitle">Traduci automaticamente i testi in lingua straniera al caricamento</string>
+    <string name="swap_translated_lyrics">Scambia testi tradotti</string>
+    <string name="swap_translated_lyrics_subtitle">Mostra i testi tradotti o romanizzati come testo principale con l\'originale sotto</string>
     <string name="local_setup_title">Scansiona la musica locale</string>
     <string name="local_setup_subtitle">Scegli se scansionare tutte le cartelle audio o selezionare cartelle specifiche.</string>
     <string name="local_search_all_folders">Cerca in tutte le cartelle</string>
@@ -1670,6 +1676,13 @@
     <string name="sort_duration">Durata</string>
     <string name="sort_sample_rate_label">Frequenza</string>
     <string name="sort_track_count">Numero di brani</string>
+    <string name="sort_folder_path">Percorso cartella</string>
+    <string name="sort_file_size">Dimensione file</string>
+    <string name="local_ignore_articles_title">Ignora articoli iniziali</string>
+    <string name="local_ignore_articles_subtitle">Come gestire \"The\", \"A\" e \"An\" nell\'ordinamento della musica locale</string>
+    <string name="local_ignore_articles_off">No</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">Disco %1$d</string>
     <string name="local_open_folder">Apri cartella</string>
     <string name="export_playlist">Esporta playlist (.m3u8)</string>
@@ -1690,7 +1703,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1911,4 +1928,10 @@
     <string name="drive_over_cellular">Sincronizza con dati mobili</string>
     <string name="drive_over_cellular_subtitle">Se disattivato, le sincronizzazioni automatiche attendono il Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Rimuovi dalla coda</string>
+    <string name="tape_deck_appearance">Aspetto del magnetofono</string>
+    <string name="tape_deck_whole_reels">Bobine intere in orizzontale</string>
+    <string name="tape_deck_whole_reels_subtitle">In orizzontale, mostra entrambe le bobine intere invece che tagliate dai bordi dello schermo</string>
+    <string name="tape_deck_reels_level">Allinea le bobine</string>
+    <string name="tape_deck_reels_level_subtitle">Posiziona le bobine intere alla stessa altezza invece che sfalsate</string>
 </resources>

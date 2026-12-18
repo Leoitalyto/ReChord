@@ -19,7 +19,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import coil3.compose.LocalPlatformContext
 import com.music.bitchord.ui.graphics.ColorUtils
 import com.music.bitchord.ui.graphics.forPixelAccess
+import com.music.bitchord.ui.graphics.isKnownMissingArtwork
 import com.music.bitchord.ui.graphics.paletteSwatches
+import com.music.bitchord.ui.graphics.takeIfKnownArtwork
 import com.music.bitchord.ui.graphics.toImageBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
@@ -199,26 +201,27 @@ private fun rememberArtworkSeed(imageUrl: String?, artPx: Int): Seed? =
 @Composable
 private fun rememberArtworkSeedResolution(imageUrl: String?, artPx: Int): SeedResolution {
     val context = LocalPlatformContext.current
-    var resolution by remember(imageUrl, artPx) {
+    val effectiveUrl = imageUrl.takeIfKnownArtwork()
+    var resolution by remember(effectiveUrl, artPx) {
         mutableStateOf(
             SeedResolution(
-                seed = imageUrl?.let(seedCache::get),
-                finished = imageUrl == null || (imageUrl != null && seedCache.containsKey(imageUrl)),
+                seed = effectiveUrl?.let(seedCache::get),
+                finished = effectiveUrl == null || (effectiveUrl != null && seedCache.containsKey(effectiveUrl)),
             ),
         )
     }
 
-    LaunchedEffect(imageUrl, artPx) {
-        if (imageUrl == null || resolution.seed != null) return@LaunchedEffect
+    LaunchedEffect(effectiveUrl, artPx) {
+        if (effectiveUrl == null || resolution.seed != null) return@LaunchedEffect
         val request = ImageRequest.Builder(context)
-            .data(imageUrl.artworkAt(artPx))
+            .data(effectiveUrl.artworkAt(artPx))
             .size(PALETTE_PX)
             .forPixelAccess()
             .build()
         // A transient miss is not failure. Keep the previous player's accent
         // while we retry. Once retries are exhausted, report a final miss so
         // only then do the controls smoothly interpolate to white.
-        repeat(3) { attempt ->
+        for (attempt in 0 until 3) {
             val result = try {
                 SingletonImageLoader.get(context).execute(request)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -229,10 +232,11 @@ private fun rememberArtworkSeedResolution(imageUrl: String?, artPx: Int): SeedRe
             val bitmap = (result as? SuccessResult)?.image?.toImageBitmap()
             val found = bitmap?.let { withContext(Dispatchers.Default) { seedOf(it) } }
             if (found != null) {
-                seedCache[imageUrl] = found
+                seedCache[effectiveUrl] = found
                 resolution = SeedResolution(seed = found, finished = true)
                 return@LaunchedEffect
             }
+            if (isKnownMissingArtwork(effectiveUrl)) break
             if (attempt < 2) kotlinx.coroutines.delay(350L * (attempt + 1))
         }
         resolution = SeedResolution(seed = null, finished = true)

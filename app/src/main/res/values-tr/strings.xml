@@ -1494,6 +1494,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">Etkileşimli şarkı sözleri</string>
     <string name="poster_interactive_lyrics_subtitle">Poster ekranında etkileyici animasyonlu şarkı sözlerini göster</string>
+    <string name="poster_animated_artwork">Hareketli kapak</string>
+    <string name="poster_animated_artwork_subtitle">Poster kapağının içinde hareketli kapak ve Spotify Canvas oynat</string>
     <string name="find_a_playlist">Çalma listesi bul</string>
     <string name="no_playlists_match">“%1$s” ile eşleşen çalma listesi yok</string>
     <string name="hide_lyrics_preview">Şarkı sözlerini gizle</string>
@@ -1592,6 +1594,10 @@
     <string name="spatial_audio_on_subtitle">Uzamsal Ses AÇIK</string>
     <string name="auto_romanize_lyrics">Şarkı sözlerini otomatik romanize et</string>
     <string name="auto_romanize_lyrics_subtitle">Latin alfabesi dışındaki şarkı sözleri için okunuşu otomatik olarak göster</string>
+    <string name="auto_translate_lyrics">Şarkı sözlerini otomatik çevir</string>
+    <string name="auto_translate_lyrics_subtitle">Yabancı dildeki şarkı sözlerini yüklendiğinde otomatik çevir</string>
+    <string name="swap_translated_lyrics">Çevrilen sözlerin yerini değiştir</string>
+    <string name="swap_translated_lyrics_subtitle">Çevrilmiş veya okunuş sözlerini ana metin olarak, orijinalini altta göster</string>
     <string name="local_setup_title">Yerel müziğinizi tarayın</string>
     <string name="local_setup_subtitle">Tüm ses klasörlerini tarayın veya belirli klasörleri seçin.</string>
     <string name="local_search_all_folders">Tüm klasörlerde ara</string>
@@ -1688,6 +1694,13 @@
     <string name="sort_duration">Süre</string>
     <string name="sort_sample_rate_label">Örnekleme hızı</string>
     <string name="sort_track_count">Parça sayısı</string>
+    <string name="sort_folder_path">Klasör yolu</string>
+    <string name="sort_file_size">Dosya boyutu</string>
+    <string name="local_ignore_articles_title">Baştaki tanımlıkları yok say</string>
+    <string name="local_ignore_articles_subtitle">Yerel Müzik sıralanırken \"The\", \"A\" ve \"An\" kelimelerinin nasıl işleneceği</string>
+    <string name="local_ignore_articles_off">Kapalı</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">Disk %1$d</string>
     <string name="local_open_folder">Klasörü aç</string>
     <string name="export_playlist">Çalma listesini dışa aktar (.m3u8)</string>
@@ -1708,7 +1721,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1929,4 +1946,10 @@
     <string name="drive_over_cellular">Mobil veriyle eşitle</string>
     <string name="drive_over_cellular_subtitle">Kapalıyken otomatik eşitlemeler Wi-Fi\'ı bekler</string>
     <string name="radio">Radyo</string>
+    <string name="remove_from_queue">Sıradan kaldır</string>
+    <string name="tape_deck_appearance">Teyp görünümü</string>
+    <string name="tape_deck_whole_reels">Yatayda makaraları tam göster</string>
+    <string name="tape_deck_whole_reels_subtitle">Yatay modda iki makarayı ekran kenarlarında kesilmeden tam gösterir</string>
+    <string name="tape_deck_reels_level">Makaraları yan yana hizala</string>
+    <string name="tape_deck_reels_level_subtitle">Tam makaraları kademeli yerine aynı hizada yerleştirir</string>
 </resources>

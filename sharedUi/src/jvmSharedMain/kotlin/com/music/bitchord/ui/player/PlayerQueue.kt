@@ -3,7 +3,9 @@ package com.music.bitchord.ui.player
 import com.music.bitchord.ui.components.trackArtSize
 import androidx.compose.ui.layout.ContentScale
 import com.music.bitchord.sharedui.resources.*
+import com.music.bitchord.ui.components.DownloadedBadge
 import com.music.bitchord.ui.components.ExplicitSongTitle
+import com.music.bitchord.ui.components.HiResBadge
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -213,7 +215,16 @@ private class QueueTap(val track: QueueTrack, val viewportOffset: Int, val fromH
 }
 
 /** The groups a queue row can be dragged within; a drag never leaves its own. */
-internal enum class QueueSection { USER, CONTEXT, AUTOPLAY }
+internal enum class QueueSection { USER, CONTEXT, APPEND_QUEUE, AUTOPLAY }
+
+/** Preserves scroll position across queue preview and active queue pane mounts. */
+internal class QueueScrollAnchor {
+    var index: Int = 0
+    var offset: Int = 0
+    var nowPlayingKey: String? = null
+    var showHistory: Boolean = false
+    var initialized: Boolean = false
+}
 
 /** Current-track metadata and the sections displayed by [InlineQueue] in running order. */
 internal class QueueTracks(
@@ -222,10 +233,12 @@ internal class QueueTracks(
     val context: List<QueueTrack>,
     val autoplay: List<QueueTrack>,
     val history: List<QueueTrack> = emptyList(),
+    val append: List<QueueTrack> = emptyList(),
 ) {
     operator fun get(section: QueueSection): List<QueueTrack> = when (section) {
         QueueSection.USER -> user
         QueueSection.CONTEXT -> context
+        QueueSection.APPEND_QUEUE -> append
         QueueSection.AUTOPLAY -> autoplay
     }
 
@@ -266,16 +279,18 @@ internal fun splitQueue(queue: List<Song>, currentIndex: Int, showHistory: Boole
     }
     val user = ArrayList<QueueTrack>()
     val context = ArrayList<QueueTrack>()
+    val append = ArrayList<QueueTrack>()
     val autoplay = ArrayList<QueueTrack>()
     for (index in currentIndex + 1 until queue.size) {
         when (queue[index].queueTier) {
             QueueTier.USER_QUEUE -> user += track(index, "user")
             QueueTier.CONTEXT -> context += track(index, "context")
+            QueueTier.APPEND_QUEUE -> append += track(index, "append")
             QueueTier.AUTOPLAY -> autoplay += track(index, "autoplay")
         }
     }
     val history = if (showHistory) (0 until currentIndex).map { track(it, "history") } else emptyList()
-    return QueueTracks(track(currentIndex, "np"), user, context, autoplay, history)
+    return QueueTracks(track(currentIndex, "np"), user, context, autoplay, history, append)
 }
 
 /** Heading visibility is owned by its live slot, never a detached lazy exit layer. */
@@ -339,8 +354,10 @@ private fun upcomingStartIndex(tracks: QueueTracks): Int {
     if (tracks.user.isNotEmpty()) return userHeading
     val contextHeading = userHeading + 1
     if (tracks.context.isNotEmpty()) return contextHeading
+    val appendHeading = contextHeading + 1
+    if (tracks.append.isNotEmpty()) return appendHeading
     // Autoplay heading; with nothing upcoming the list clamps to its end.
-    return contextHeading + 1
+    return appendHeading + 1
 }
 
 /** The live queue, in the player itself. */
@@ -359,17 +376,19 @@ internal fun InlineQueue(
     onRemove: (Int) -> Unit,
     onMove: (Int, Int) -> Unit,
     onClear: () -> Unit,
+    onClearAppend: (() -> Unit)? = null,
     onSongMenu: (Int, Song) -> Unit = { _, _ -> },
     /** Null where the host can't move a row into Next in queue: swipes then only remove. */
     onSwipeToQueue: (suspend (Int, Song) -> Boolean)? = null,
     undoNotice: @Composable (HazeState) -> Unit = {},
     selection: QueueSelectionState? = null,
     onBulkAction: suspend (List<Song>, QueueBulkAction) -> Boolean = { _, _ -> false },
-    onRemoveSelected: suspend (List<QueueEntryIdentity>) -> Unit = {},
+    onRemoveSelected: suspend (List<QueueEntryIdentity>) -> Boolean = { false },
     /** Null hides the sections' Add all to playlist buttons rather than leaving them inert. */
     onAddAllToPlaylist: ((List<Song>) -> Unit)? = null,
     /** Prewarmed/offscreen queue panes must not accept or finish a swipe. */
     gesturesEnabled: Boolean = true,
+    scrollAnchor: QueueScrollAnchor? = null,
     onScrollingChange: (Boolean) -> Unit = {},
     onDragActiveChange: (Boolean) -> Unit = {},
     /** Space occupied by the phone deck over the stable, full-height viewport. */
@@ -382,12 +401,57 @@ internal fun InlineQueue(
     onHidePlayer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
+    val showHistory by PlayerSettings.showQueueHistory.collectAsStateWithLifecycle()
+    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val swipeToPlayNext by AppUi.host.swipeToPlayNext.collectAsStateWithLifecycle()
+    val tracks = remember(queue, currentIndex, showHistory) { splitQueue(queue, currentIndex, showHistory) }
+    val nowPlaying = tracks.nowPlaying
+    val restoredFromAnchor = remember {
+        scrollAnchor != null &&
+            scrollAnchor.initialized &&
+            nowPlaying != null &&
+            scrollAnchor.nowPlayingKey == nowPlaying.key &&
+            scrollAnchor.showHistory == showHistory
+    }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = if (restoredFromAnchor) scrollAnchor!!.index else 0,
+        initialFirstVisibleItemScrollOffset = if (restoredFromAnchor) scrollAnchor!!.offset else 0,
+    )
     val density = LocalDensity.current
     var footerHeight by remember { mutableStateOf(0.dp) }
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val latestTracks by rememberUpdatedState(tracks)
+    val latestShowHistory by rememberUpdatedState(showHistory)
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect(onScrollingChange)
+    }
+    LaunchedEffect(listState, scrollAnchor, gesturesEnabled) {
+        if (scrollAnchor == null || !gesturesEnabled) return@LaunchedEffect
+        val liveKey = latestTracks.nowPlaying?.key
+        if (scrollAnchor.initialized &&
+            liveKey != null &&
+            scrollAnchor.nowPlayingKey == liveKey &&
+            scrollAnchor.showHistory == latestShowHistory &&
+            (listState.firstVisibleItemIndex != scrollAnchor.index ||
+                listState.firstVisibleItemScrollOffset != scrollAnchor.offset)
+        ) {
+            listState.scrollToItem(scrollAnchor.index, scrollAnchor.offset)
+        }
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset,
+                latestTracks.nowPlaying?.key,
+                latestShowHistory,
+            )
+        }.collect { (pos, key, hist) ->
+            if (key != null) {
+                scrollAnchor.index = pos.first
+                scrollAnchor.offset = pos.second
+                scrollAnchor.nowPlayingKey = key
+                scrollAnchor.showHistory = hist
+                scrollAnchor.initialized = true
+            }
+        }
     }
     val keepScroll = remember(listState) { keepScrollInList(listState) }
     val controlsOnScroll = rememberPlayerControlsOnScroll(
@@ -395,15 +459,10 @@ internal fun InlineQueue(
         onReveal = onRevealPlayer,
         onHide = onHidePlayer,
     )
-    val showHistory by PlayerSettings.showQueueHistory.collectAsStateWithLifecycle()
-    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
-    val swipeToPlayNext by AppUi.host.swipeToPlayNext.collectAsStateWithLifecycle()
-    val tracks = remember(queue, currentIndex, showHistory) { splitQueue(queue, currentIndex, showHistory) }
     // A host that hands in no selection gets no Select button; this one just stays inactive.
     val selectionState = selection ?: remember { QueueSelectionState() }
     val canAddAll = onAddAllToPlaylist != null
     val allTracks = remember(tracks) { tracks.rows }
-    val latestTracks by rememberUpdatedState(tracks)
     val drag = rememberQueueDrag(listState, tracks, onMove, onDragActiveChange)
     LaunchedEffect(tracks, selectionState.active) {
         selectionState.retain(allTracks)
@@ -417,6 +476,7 @@ internal fun InlineQueue(
         val live = tracks.history.firstOrNull { it.key == original.key }
             ?: tracks.user.firstOrNull { it.key == original.key }
             ?: tracks.context.firstOrNull { it.key == original.key }
+            ?: tracks.append.firstOrNull { it.key == original.key }
             ?: tracks.autoplay.firstOrNull { it.key == original.key }
         // Legacy/duplicate ids still require the same Song instance; only ids
         // unique in BOTH snapshots may survive native metadata copies.
@@ -424,7 +484,11 @@ internal fun InlineQueue(
     }
     val canCommitSwipe: (QueueTrack, QueueSwipeAction) -> Boolean = { original, action ->
         val live = resolveSwipeTrack(original)
-        val destination = if (swipeToPlayNext) tracks.user.firstOrNull() else tracks.user.lastOrNull()
+        val destination = if (swipeToPlayNext) {
+            tracks.user.firstOrNull()
+        } else {
+            tracks.append.lastOrNull() ?: tracks.user.lastOrNull().takeIf { tracks.context.isEmpty() }
+        }
         swipesEnabled && live != null &&
             (action == QueueSwipeAction.REMOVE || (onSwipeToQueue != null &&
                 live.key != destination?.key))
@@ -444,9 +508,12 @@ internal fun InlineQueue(
                         // A same-key manual row stays hidden until arrival is real.
                         withTimeoutOrNull(2_000) {
                             snapshotFlow {
-                                val rows = latestTracks.user
-                                val destination = if (moveToHead) rows.firstOrNull() else rows.lastOrNull()
-                                destination != null && destination.sameEntryAs(live)
+                                if (moveToHead) {
+                                    latestTracks.user.firstOrNull()?.sameEntryAs(live) == true
+                                } else {
+                                    latestTracks.append.lastOrNull()?.sameEntryAs(live) == true ||
+                                        (latestTracks.context.isEmpty() && latestTracks.user.lastOrNull()?.sameEntryAs(live) == true)
+                                }
                             }.first { it }
                         } == true
                     } else false
@@ -454,7 +521,6 @@ internal fun InlineQueue(
             }
         } else false
     }
-    val nowPlaying = tracks.nowPlaying
     val contextSong = tracks.context.firstOrNull()?.song
     val contextTitle = contextSong?.playbackSource?.takeIf { it.isNotBlank() }
         ?: contextSong?.albumName?.takeIf { it.isNotBlank() }
@@ -462,8 +528,10 @@ internal fun InlineQueue(
         ?: nowPlaying?.song?.albumName?.takeIf { it.isNotBlank() }
 
     // Start at what plays next; history stays above, reachable by scrolling up.
-    // Include the entry key because trimming history can leave the index unchanged.
-    var hasScrolledOnce by remember { mutableStateOf(false) }
+    // Key on the playing entry's identity (not currentIndex) so removing a
+    // history row above the current track never yanks scroll back to the top.
+    var hasScrolledOnce by remember { mutableStateOf(restoredFromAnchor) }
+    var skipInitialSnap by remember { mutableStateOf(restoredFromAnchor) }
     // A tapped row becomes Now playing and leaves the list. Its successors take
     // its place on screen instead of the list scrolling back to the top. Plain
     // holders: written from a click and from apply, never read by composition.
@@ -480,6 +548,7 @@ internal fun InlineQueue(
     // During apply, so the list lays the new rows out at the anchor in the
     // same frame instead of showing a jump first.
     SideEffect {
+        drag.applyPendingTopAnchor(tracks)
         val tap = pendingTap[0] ?: return@SideEffect
         val playing = nowPlaying ?: return@SideEffect
         if (!tap.matches(playing)) return@SideEffect
@@ -492,7 +561,11 @@ internal fun InlineQueue(
         // Hidden history leaves nothing above, so this clamps to the top.
         listState.requestScrollToItem(upcomingStartIndex(tracks), -tap.viewportOffset)
     }
-    LaunchedEffect(currentIndex, nowPlaying?.key, showHistory) {
+    LaunchedEffect(nowPlaying?.key, showHistory) {
+        if (skipInitialSnap) {
+            skipInitialSnap = false
+            return@LaunchedEffect
+        }
         val target = upcomingStartIndex(latestTracks)
         val scrolledAway = listState.firstVisibleItemIndex != target || listState.firstVisibleItemScrollOffset != 0
         val anchoredByTap = nowPlaying != null && anchoredTapKey[0] == nowPlaying.key
@@ -662,8 +735,34 @@ internal fun InlineQueue(
                         swipesEnabled, reduceAnimation, canCommitSwipe, commitSwipe, selectionState)
                 }
                 queueHeadingItem(
-                    "autoplay-heading", autoplayEnabled || tracks.autoplay.isNotEmpty(), reduceAnimation,
+                    "header-append-queue", tracks.append.isNotEmpty(), reduceAnimation,
                     hasPreviousSection = tracks.history.isNotEmpty() || tracks.user.isNotEmpty() || tracks.context.isNotEmpty(),
+                ) {
+                    QueueHeading(
+                        title = stringResource(Res.string.added_to_queue),
+                        modifier = Modifier.padding(top = 16.dp, bottom = 6.dp),
+                        hasClearAction = onClearAppend != null,
+                    ) {
+                        if (!selectionState.active) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (canAddAll) {
+                                    QueueAddAllButton(controlsLocked) { addAll(tracks.append) }
+                                    if (onClearAppend != null) Spacer(Modifier.width(4.dp))
+                                }
+                                if (onClearAppend != null) {
+                                    QueueClearButton(MaterialTheme.typography.labelLarge, controlsLocked, onClearAppend)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (tracks.append.isNotEmpty()) {
+                    queueSection(tracks.append, QueueSection.APPEND_QUEUE, drag, controlsLocked, jumpTo, onSongMenu,
+                        swipesEnabled, reduceAnimation, canCommitSwipe, commitSwipe, selectionState)
+                }
+                queueHeadingItem(
+                    "autoplay-heading", autoplayEnabled || tracks.autoplay.isNotEmpty(), reduceAnimation,
+                    hasPreviousSection = tracks.history.isNotEmpty() || tracks.user.isNotEmpty() || tracks.context.isNotEmpty() || tracks.append.isNotEmpty(),
                 ) {
                     AutoplayHeading(hasTracks = tracks.autoplay.isNotEmpty()) {
                         if (canAddAll && !selectionState.active && tracks.autoplay.isNotEmpty()) {
@@ -1134,6 +1233,19 @@ private class QueueDrag(private val listState: LazyListState) {
 
     /** Where the last swap sent will put the row, until the list shows it there. */
     private var awaiting: Int? = null
+    /** Deferred scroll anchor for an async top-of-section swap, applied once [tracks] lands. */
+    private var pendingTopAnchor: Triple<String, Int, Int>? = null
+
+    fun applyPendingTopAnchor(liveTracks: QueueTracks) {
+        val anchor = pendingTopAnchor ?: return
+        val rows = liveTracks[section]
+        if (rows.firstOrNull()?.key == anchor.first) {
+            pendingTopAnchor = null
+            listState.requestScrollToItem(anchor.second, anchor.third)
+        } else if (rows.none { it.key == anchor.first }) {
+            pendingTopAnchor = null
+        }
+    }
 
     fun start(key: String, section: QueueSection) {
         val track = tracks[section].firstOrNull { it.key == key } ?: return
@@ -1143,6 +1255,7 @@ private class QueueDrag(private val listState: LazyListState) {
         heldCenter = item.offset + item.size / 2f
         heldTop = item.offset.toFloat()
         awaiting = null
+        pendingTopAnchor = null
         held = track
         onActiveChange(true)
     }
@@ -1201,10 +1314,17 @@ private class QueueDrag(private val listState: LazyListState) {
         // LazyColumn keeps its place by the key of its first visible row; move
         // that row while there's list above it and the whole list follows it
         // along by a row. Waiting a few frames for the scroll to bring in the
-        // next row up avoids it.
-        if (target.index == listState.firstVisibleItemIndex && listState.canScrollBackward) return
+        // next row up avoids it — unless this target is already the section's
+        // first row, in which case scrolling further up would deadlock the drag.
+        val atSectionTop = rows.firstOrNull()?.key == target.key
+        if (target.index == listState.firstVisibleItemIndex && listState.canScrollBackward && !atSectionTop) return
         val from = rows.firstOrNull { it.key == key }?.timelineIndex ?: return
         val to = rows.firstOrNull { it.key == target.key }?.timelineIndex ?: return
+        val anchorIndex = listState.firstVisibleItemIndex
+        val anchorOffset = listState.firstVisibleItemScrollOffset
+        if (atSectionTop && target.index == anchorIndex) {
+            pendingTopAnchor = Triple(key, anchorIndex, anchorOffset)
+        }
         onMove(from, to)
         awaiting = target.index
     }
@@ -1292,7 +1412,7 @@ private fun InlineQueueRow(
                     },
             )
             Spacer(Modifier.width(4.dp))
-        } else if (ltr) {
+        } else {
             Spacer(Modifier.width(24.dp))
         }
     }
@@ -1317,8 +1437,6 @@ private fun InlineQueueRow(
                 enabled = !locked,
                 modifier = Modifier.size(32.dp),
             )
-        } else if (!preview && !ltr) {
-            handle()
         }
         AsyncImage(
             model = rememberCompactArtworkRequest(
@@ -1340,14 +1458,26 @@ private fun InlineQueueRow(
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White.copy(alpha = 0.92f),
             )
-            Text(
-                text = song.artist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.55f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val subtitle = listOfNotNull(
+                song.artist.takeIf { it.isNotBlank() },
+                song.downloadFormat,
+            ).joinToString(" · ")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (song.localUri != null && song.sourceHiRes) {
+                    HiResBadge(tint = Color.White.copy(alpha = 0.78f))
+                    if (subtitle.isNotEmpty()) Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+        DownloadedBadge(song.videoId, Color.White.copy(alpha = 0.55f))
+        Spacer(Modifier.width(4.dp))
         when {
             selectionChecked != null -> Spacer(Modifier.width(24.dp))
             !preview -> handle()

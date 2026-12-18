@@ -53,8 +53,13 @@ object AppUpdateChecker {
 
     private const val CACHE_SUBDIR = "updates"
 
-    private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/dabestakoh/ReChord/releases/latest"
+    /**
+     * This fork's own releases: only they carry the Giradischi skin and the
+     * same package and signing key, so an update installs over this app
+     * instead of being refused.
+     */
+    private val LATEST_RELEASE_URL =
+        "https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -88,7 +93,7 @@ object AppUpdateChecker {
             val asset = selectUpdateApk(release, Build.SUPPORTED_ABIS.toList(), BuildConfig.UPDATE_APK_PREFIX)
             val notes = release["body"]?.jsonPrimitive?.contentOrNull
             val latest = tag.removePrefix("v")
-            if (isNewer(latest, BuildConfig.VERSION_NAME)) {
+            if (isUpdate(latest, asset?.name, BuildConfig.VERSION_NAME, BuildConfig.BUILD_NUMBER)) {
                 _available.value = UpdateInfo(
                     version = latest,
                     releaseUrl = url,
@@ -292,6 +297,26 @@ object AppUpdateChecker {
                 ),
         )
     }
+
+    /**
+     * Whether the release is newer than the running build. Preview builds carry
+     * their CI run number in the APK name ("...-b42-..."), which rises with
+     * every build, so a fix published on the same app version still counts as
+     * an update. Without a number on either side the version decides.
+     */
+    internal fun isUpdate(
+        latestVersion: String,
+        assetName: String?,
+        currentVersion: String,
+        currentBuild: String,
+    ): Boolean {
+        val latestBuild = assetName?.let { BUILD_IN_NAME.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+        val ownBuild = currentBuild.toIntOrNull()
+        if (latestBuild != null && ownBuild != null) return latestBuild > ownBuild
+        return isNewer(latestVersion.substringBefore("-b"), currentVersion)
+    }
+
+    private val BUILD_IN_NAME = Regex("""-b(\d+)-""")
 
     /** Whether a downloaded APK's package is the one installed; an unreadable archive is not. */
     internal fun isExpectedPackage(archivePackage: String?, ownPackage: String): Boolean =

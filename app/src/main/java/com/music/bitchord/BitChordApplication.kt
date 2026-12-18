@@ -123,6 +123,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         com.music.bitchord.data.spotify.SpotifySnapshotCache.configureMemoryLimit(memoryBudget.playlistSnapshotCacheEntries)
         migrateScriptOnlyAppLocale()
         LyricsTranslation.cacheDir = cacheDir
+        com.music.bitchord.ui.graphics.isKnownMissingArtwork = com.music.bitchord.data.LocalArtwork::isKnownMissing
         // PlaybackService shares this process, so seeding the cookie here means
         // stream resolution is authenticated from the first play onwards.
         authStore = try {
@@ -147,13 +148,16 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             // seconds of video from the network on every loop.
             CanvasCache.init(this)
             com.music.bitchord.data.smb.SmbTagCache.init(this)
+            com.music.bitchord.data.webdav.WebDavTagCache.init(this)
             com.music.bitchord.data.LocalArtwork.warmAbsentCovers(this)
         }
         // Migration-safe: an old single cookie becomes the first encrypted
         // session, while newer installs restore the profile the listener chose.
         val restoredSession = authStore.activeSession
-        if (restoredSession != null && authStore.activeAccountId == null) {
-            authStore.select(restoredSession.accountId, restoredSession.activeProfileId)
+        if (restoredSession != null && (authStore.activeAccountId == null || authStore.activeProfileId == null)) {
+            val profileId = restoredSession.activeProfileId
+                ?: restoredSession.profiles.firstOrNull()?.profileId
+            authStore.select(restoredSession.accountId, profileId)
         }
         authStore.cookie = restoredSession?.cookie
         Innertube.cookie = restoredSession?.cookie
@@ -277,8 +281,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         super.onTrimMemory(level)
         if (shouldTrimUiMemory(level)) {
             val backgrounded = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+            if (backgrounded) com.music.bitchord.data.LocalLibraryIndex.flushPendingPersistAsync(this)
             trimUiCaches(includeVisualSurfaces = backgrounded)
         } else if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            com.music.bitchord.data.LocalLibraryIndex.flushPendingPersistAsync(this)
             artworkMemoryCache.trimToSize(artworkMemoryCache.maxSize / 2)
             com.music.bitchord.ui.player.trimSharedUiPlayerCaches()
         }
@@ -287,6 +293,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
     @Suppress("DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
+        com.music.bitchord.data.LocalLibraryIndex.flushPendingPersistAsync(this)
         trimUiCaches(includeVisualSurfaces = true)
     }
 
@@ -301,11 +308,17 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             com.music.bitchord.widget.MediaWidget.trimMemory()
             com.music.bitchord.widget.MediaWidgetPill.trimMemory()
             com.music.bitchord.data.LocalArtwork.trimMemory()
+            com.music.bitchord.data.EmbeddedArtDiskCache.trimToBudgetAsync(
+                java.io.File(cacheDir, com.music.bitchord.data.EmbeddedArtDiskCache.DIR_NAME),
+            )
+            com.music.bitchord.data.LocalSongSharer.trimStagedShareCacheAsync(this)
             com.music.bitchord.data.backup.DriveBackup.trimMemory()
         }
         com.music.bitchord.data.LocalGroups.clearCaches()
         com.music.bitchord.data.LocalLibraryIndex.trimMemory()
+        com.music.bitchord.data.remote.RemoteArtworkStore.trimMemory()
         com.music.bitchord.data.smb.SmbTagCache.trimMemory()
+        com.music.bitchord.data.webdav.WebDavTagCache.trimMemory()
         com.music.bitchord.data.discord.DiscordArtworkLookup.trimMemory()
         com.my.kizzy.rpc.KizzyRPC.trimArtworkCache()
         com.music.bitchord.data.PlaylistSnapshotCache.trimMemory()

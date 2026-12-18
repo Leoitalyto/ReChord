@@ -1,5 +1,6 @@
 package com.music.bitchord.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,13 +10,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,12 +44,16 @@ import androidx.compose.material.icons.rounded.RecentActors
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
@@ -188,10 +196,49 @@ internal fun computeLocalHubCounts(
     playCounts: Map<String, Int>,
 ): LocalHubCounts = computeStaticHubCounts(songs, playlistsCount).withPlayHistory(songs, recentKeys, playCounts)
 
-private data class HubTileSpec(
+internal data class LocalHubCategorySpec(
     val tab: LocalFolderTab,
     val icon: ImageVector,
-    val subtitle: @Composable () -> String,
+    val subtitle: @Composable (LocalHubCounts) -> String,
+)
+
+internal val LOCAL_HUB_CATEGORIES: List<LocalHubCategorySpec> = listOf(
+    LocalHubCategorySpec(LocalFolderTab.SONGS, Icons.Rounded.MusicNote) { counts ->
+        pluralStringResource(R.plurals.song_count_plural, counts.songs, counts.songs)
+    },
+    LocalHubCategorySpec(LocalFolderTab.HI_RES, Icons.Rounded.GraphicEq) { counts ->
+        pluralStringResource(R.plurals.song_count_plural, counts.hiRes, counts.hiRes)
+    },
+    LocalHubCategorySpec(LocalFolderTab.ALBUMS, Icons.Rounded.Album) { counts ->
+        pluralStringResource(R.plurals.album_count, counts.albums, counts.albums)
+    },
+    LocalHubCategorySpec(LocalFolderTab.ARTISTS, Icons.Rounded.Person) { counts ->
+        pluralStringResource(R.plurals.artist_count, counts.artists, counts.artists)
+    },
+    LocalHubCategorySpec(LocalFolderTab.ALBUM_ARTISTS, Icons.Rounded.RecentActors) { counts ->
+        pluralStringResource(R.plurals.artist_count, counts.albumArtists, counts.albumArtists)
+    },
+    LocalHubCategorySpec(LocalFolderTab.GENRES, Icons.Rounded.Category) { counts ->
+        pluralStringResource(R.plurals.genre_count_plural, counts.genres, counts.genres)
+    },
+    LocalHubCategorySpec(LocalFolderTab.YEARS, Icons.Rounded.CalendarToday) { counts ->
+        pluralStringResource(R.plurals.year_count_plural, counts.years, counts.years)
+    },
+    LocalHubCategorySpec(LocalFolderTab.FOLDERS, Icons.Rounded.Folder) { counts ->
+        pluralStringResource(R.plurals.folder_count_plural, counts.folders, counts.folders)
+    },
+    LocalHubCategorySpec(LocalFolderTab.PLAYLISTS, Icons.AutoMirrored.Rounded.QueueMusic) { counts ->
+        pluralStringResource(R.plurals.playlist_count_plural, counts.playlists, counts.playlists)
+    },
+    LocalHubCategorySpec(LocalFolderTab.RECENTLY_ADDED, Icons.Rounded.NewReleases) { counts ->
+        pluralStringResource(R.plurals.song_count_plural, counts.recentlyAdded, counts.recentlyAdded)
+    },
+    LocalHubCategorySpec(LocalFolderTab.RECENTLY_PLAYED, Icons.Rounded.History) { counts ->
+        pluralStringResource(R.plurals.song_count_plural, counts.recentlyPlayed, counts.recentlyPlayed)
+    },
+    LocalHubCategorySpec(LocalFolderTab.MOST_PLAYED, Icons.Rounded.TrendingUp) { counts ->
+        pluralStringResource(R.plurals.song_count_plural, counts.mostPlayed, counts.mostPlayed)
+    },
 )
 
 /**
@@ -353,45 +400,9 @@ internal fun LazyListScope.localMusicHubItems(
     }
 
     item(key = "hub-tile-grid") {
-        val allTiles = listOf(
-            HubTileSpec(LocalFolderTab.SONGS, Icons.Rounded.MusicNote) {
-                pluralStringResource(R.plurals.song_count_plural, counts.songs, counts.songs)
-            },
-            HubTileSpec(LocalFolderTab.HI_RES, Icons.Rounded.GraphicEq) {
-                pluralStringResource(R.plurals.song_count_plural, counts.hiRes, counts.hiRes)
-            },
-            HubTileSpec(LocalFolderTab.ALBUMS, Icons.Rounded.Album) {
-                pluralStringResource(R.plurals.album_count, counts.albums, counts.albums)
-            },
-            HubTileSpec(LocalFolderTab.ARTISTS, Icons.Rounded.Person) {
-                pluralStringResource(R.plurals.artist_count, counts.artists, counts.artists)
-            },
-            HubTileSpec(LocalFolderTab.ALBUM_ARTISTS, Icons.Rounded.RecentActors) {
-                pluralStringResource(R.plurals.artist_count, counts.albumArtists, counts.albumArtists)
-            },
-            HubTileSpec(LocalFolderTab.GENRES, Icons.Rounded.Category) {
-                pluralStringResource(R.plurals.genre_count_plural, counts.genres, counts.genres)
-            },
-            HubTileSpec(LocalFolderTab.YEARS, Icons.Rounded.CalendarToday) {
-                pluralStringResource(R.plurals.year_count_plural, counts.years, counts.years)
-            },
-            HubTileSpec(LocalFolderTab.FOLDERS, Icons.Rounded.Folder) {
-                pluralStringResource(R.plurals.folder_count_plural, counts.folders, counts.folders)
-            },
-            HubTileSpec(LocalFolderTab.PLAYLISTS, Icons.AutoMirrored.Rounded.QueueMusic) {
-                pluralStringResource(R.plurals.playlist_count_plural, counts.playlists, counts.playlists)
-            },
-            HubTileSpec(LocalFolderTab.RECENTLY_ADDED, Icons.Rounded.NewReleases) {
-                pluralStringResource(R.plurals.song_count_plural, counts.recentlyAdded, counts.recentlyAdded)
-            },
-            HubTileSpec(LocalFolderTab.RECENTLY_PLAYED, Icons.Rounded.History) {
-                pluralStringResource(R.plurals.song_count_plural, counts.recentlyPlayed, counts.recentlyPlayed)
-            },
-            HubTileSpec(LocalFolderTab.MOST_PLAYED, Icons.Rounded.TrendingUp) {
-                pluralStringResource(R.plurals.song_count_plural, counts.mostPlayed, counts.mostPlayed)
-            },
-        )
-        val tiles = allTiles.filter { it.tab.name !in hiddenCategories }.ifEmpty { listOf(allTiles.first()) }
+        val tiles = LOCAL_HUB_CATEGORIES
+            .filter { it.tab.name !in hiddenCategories }
+            .ifEmpty { listOf(LOCAL_HUB_CATEGORIES.first()) }
         val innerWidth = (availableWidth - PAGE_GUTTER * 2).coerceAtLeast(240.dp)
         val cols = when {
             innerWidth >= 840.dp -> 4
@@ -416,7 +427,7 @@ internal fun LazyListScope.localMusicHubItems(
                         WalkmanHubTile(
                             icon = tile.icon,
                             title = title,
-                            subtitle = tile.subtitle(),
+                            subtitle = tile.subtitle(counts),
                             palette = palette,
                             compact = tightPadding,
                             onClick = { onOpenCategory(tile.tab, title) },
@@ -522,20 +533,24 @@ private fun LocalGroupSearchRow(
     val isArtistGroup = LocalGroups.isArtist(group.browseId)
     val isDirGroup = LocalGroups.isDirectory(group.browseId)
     val isLikedOffline = com.music.bitchord.data.OfflinePlaylists.isLikedPage(group.browseId)
-    val collage = remember(group.browseId, group.songs) {
-        if (group.type == com.music.bitchord.data.model.BrowseType.PLAYLIST || isDirGroup) {
-            LocalGroups.latestUniqueCovers(
-                group.songs,
-                newestFirst = false,
-                byDateAdded = isDirGroup,
-                limit = 4,
-            )
-        } else emptyList()
-    }
-    val coverArt = remember(group.browseId, group.thumbnailUrl, group.songs, collage) {
-        collage.firstOrNull() ?: group.thumbnailUrl?.takeIf(String::isNotBlank) ?: LocalGroups.bestCover(group.songs)
-    }
+    val hasCustomPlaylistCover = com.music.bitchord.data.OfflinePlaylists.isOfflinePlaylist(group.browseId) &&
+        com.music.bitchord.data.OfflinePlaylists.get(group.browseId)?.customCoverUrl() != null
+    val allowCollage = isDirGroup ||
+        (group.type == com.music.bitchord.data.model.BrowseType.PLAYLIST && !isLikedOffline && !hasCustomPlaylistCover)
+    val resolvedArt = rememberLocalGroupArtwork(
+        group = group,
+        allowCollage = allowCollage,
+        includeRemoteFallback = true,
+    )
+    val collage = resolvedArt.collageCovers
+    val coverArt = resolvedArt.singleCover
     val thumbShape = if (isArtistGroup) CircleShape else RoundedCornerShape(8.dp)
+    val fallbackIcon = when {
+        isArtistGroup -> Icons.Rounded.Person
+        isDirGroup -> Icons.Rounded.Folder
+        group.type == com.music.bitchord.data.model.BrowseType.ALBUM -> Icons.Rounded.Album
+        else -> Icons.Rounded.LibraryMusic
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -569,26 +584,25 @@ private fun LocalGroupSearchRow(
                     covers = collage,
                     decodePx = 96,
                     modifier = Modifier.fillMaxSize(),
+                    fallback = {
+                        Icon(
+                            imageVector = fallbackIcon,
+                            contentDescription = null,
+                            tint = palette.onBackgroundVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
                 )
                 else -> {
                     Icon(
-                        imageVector = when {
-                            isArtistGroup -> Icons.Rounded.Person
-                            isDirGroup -> Icons.Rounded.Folder
-                            group.type == com.music.bitchord.data.model.BrowseType.ALBUM -> Icons.Rounded.Album
-                            else -> Icons.Rounded.LibraryMusic
-                        },
+                        imageVector = fallbackIcon,
                         contentDescription = null,
                         tint = palette.onBackgroundVariant,
                         modifier = Modifier.size(22.dp),
                     )
                     if (coverArt != null) {
                         AsyncImage(
-                            model = rememberCompactArtworkRequest(
-                                coverArt.artworkAt(160),
-                                160,
-                                opaque = coverArt.startsWith("localcover:"),
-                            ),
+                            model = rememberLocalThumbModel(coverArt, 160),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -628,26 +642,6 @@ private fun LocalGroupSearchRow(
     }
 }
 
-private data class CustomizableHubCategory(
-    val tab: LocalFolderTab,
-    val icon: ImageVector,
-)
-
-private val ALL_LOCAL_HUB_CATEGORIES = listOf(
-    CustomizableHubCategory(LocalFolderTab.SONGS, Icons.Rounded.MusicNote),
-    CustomizableHubCategory(LocalFolderTab.HI_RES, Icons.Rounded.GraphicEq),
-    CustomizableHubCategory(LocalFolderTab.ALBUMS, Icons.Rounded.Album),
-    CustomizableHubCategory(LocalFolderTab.ARTISTS, Icons.Rounded.Person),
-    CustomizableHubCategory(LocalFolderTab.ALBUM_ARTISTS, Icons.Rounded.RecentActors),
-    CustomizableHubCategory(LocalFolderTab.GENRES, Icons.Rounded.Category),
-    CustomizableHubCategory(LocalFolderTab.YEARS, Icons.Rounded.CalendarToday),
-    CustomizableHubCategory(LocalFolderTab.FOLDERS, Icons.Rounded.Folder),
-    CustomizableHubCategory(LocalFolderTab.PLAYLISTS, Icons.AutoMirrored.Rounded.QueueMusic),
-    CustomizableHubCategory(LocalFolderTab.RECENTLY_ADDED, Icons.Rounded.NewReleases),
-    CustomizableHubCategory(LocalFolderTab.RECENTLY_PLAYED, Icons.Rounded.History),
-    CustomizableHubCategory(LocalFolderTab.MOST_PLAYED, Icons.Rounded.TrendingUp),
-)
-
 /**
  * Scrollable dialog for hiding/showing any of the 12 Local Music categories in both the
  * 2-column Hub menu and the classic horizontal Tabs layout (always keeps at least 1 visible).
@@ -659,74 +653,141 @@ fun LocalHubCustomizeDialog(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val visibleCount = ALL_LOCAL_HUB_CATEGORIES.count { it.tab.name !in hiddenCategories }
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val visibleCount = LOCAL_HUB_CATEGORIES.count { it.tab.name !in hiddenCategories }
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(text = stringResource(R.string.local_customize_categories))
-        },
-        text = {
-            Column(
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val isLandscape = maxWidth >= 560.dp && maxHeight < maxWidth
+            val dialogWidth = if (isLandscape) (maxWidth * 0.86f).coerceAtMost(560.dp) else maxWidth.coerceAtMost(420.dp)
+            val dialogMaxHeight = (maxHeight * 0.90f).coerceAtMost(if (isLandscape) 440.dp else 600.dp)
+
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                    .width(dialogWidth)
+                    .heightIn(max = dialogMaxHeight),
+                shape = RoundedCornerShape(24.dp),
+                color = scheme.surface,
+                contentColor = scheme.onSurface,
+                border = BorderStroke(1.dp, scheme.outline),
+                tonalElevation = 0.dp,
             ) {
-                Text(
-                    text = stringResource(R.string.local_customize_categories_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                ALL_LOCAL_HUB_CATEGORIES.forEach { entry ->
-                    val visible = entry.tab.name !in hiddenCategories
-                    val canDisable = !visible || visibleCount > 1
-                    Row(
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        text = stringResource(R.string.local_customize_categories),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.local_customize_categories_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = canDisable) {
-                                onToggle(entry.tab.name, !visible)
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        LOCAL_HUB_CATEGORIES.forEach { entry ->
+                            val visible = entry.tab.name !in hiddenCategories
+                            val canDisable = !visible || visibleCount > 1
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = canDisable) {
+                                        onToggle(entry.tab.name, !visible)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = entry.icon,
+                                    contentDescription = null,
+                                    tint = if (visible) scheme.primary else scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = entry.tab.label(),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = visible,
+                                    enabled = canDisable,
+                                    onCheckedChange = { onToggle(entry.tab.name, it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = scheme.onPrimary,
+                                        checkedTrackColor = scheme.primary,
+                                        uncheckedThumbColor = scheme.onSurfaceVariant,
+                                        uncheckedTrackColor = scheme.onSurface.copy(alpha = 0.14f),
+                                        uncheckedBorderColor = scheme.outline,
+                                    ),
+                                )
                             }
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = entry.icon,
-                            contentDescription = null,
-                            tint = if (visible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = entry.tab.label(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = visible,
-                            enabled = canDisable,
-                            onCheckedChange = { onToggle(entry.tab.name, it) },
-                        )
+                        if (hiddenCategories.isNotEmpty()) {
+                            TextButton(
+                                onClick = onReset,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = scheme.onSurfaceVariant,
+                                ),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.reset_order),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = scheme.onSurface,
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.done),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
-        },
-        dismissButton = {
-            if (hiddenCategories.isNotEmpty()) {
-                TextButton(onClick = onReset) {
-                    Text(stringResource(R.string.reset_order))
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.done))
-            }
-        },
-    )
+        }
+    }
 }

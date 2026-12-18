@@ -18,6 +18,7 @@ import com.music.bitchord.data.sortedLocalGroups
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.playback.QueueBuilder
 import com.music.bitchord.playback.fromAutoplay
+import com.music.bitchord.playback.queueTier
 import com.music.bitchord.playback.shouldResumeAutoplay
 import com.music.bitchord.playback.toMediaItem
 import com.music.bitchord.playback.toSong
@@ -159,9 +160,9 @@ internal fun SessionQueue.tryContinueNextAlbum(exoPlayer: ExoPlayer): Boolean {
     if (boundedContextWindow != null && !boundedAutoplayEligible(exoPlayer)) {
         return true
     }
-    val remainingNonAutoplayAhead = (exoPlayer.currentMediaItemIndex + 1 until exoPlayer.mediaItemCount)
-        .count { !exoPlayer.getMediaItemAt(it).fromAutoplay }
-    if (remainingNonAutoplayAhead > 1) {
+    val remainingContextAhead = (exoPlayer.currentMediaItemIndex + 1 until exoPlayer.mediaItemCount)
+        .count { exoPlayer.getMediaItemAt(it).queueTier == com.music.bitchord.data.model.QueueTier.CONTEXT }
+    if (remainingContextAhead > 1) {
         return true
     }
 
@@ -188,7 +189,11 @@ internal fun SessionQueue.tryContinueNextAlbum(exoPlayer: ExoPlayer): Boolean {
                             else -> LocalLibraryIndex.songs.value to AppSettings.localMusicSort.value
                         }
                         if (allSongs.isEmpty()) return@withContext null
-                        val alphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = true)
+                        val alphabet = LocalAlphabet.forArticles(
+                            Locale.getDefault(),
+                            AppSettings.localIgnoreArticles.value,
+                            allowArticleStripping = true,
+                        )
                         val albums = LocalGroups.albumsOf(folderId, allSongs, emptyList())
                             .sortedLocalGroups(sort, alphabet)
                         val next = pickNextLocalAlbum(activeAlbumId, albums, visitedSnapshot)
@@ -268,10 +273,17 @@ internal fun SessionQueue.tryContinueNextAlbum(exoPlayer: ExoPlayer): Boolean {
                 return@launch
             }
 
-            // Remove any stale Autoplay tail before appending the next album cleanly.
+            // Clear stale bounded context from the finished album and drop any stale AutoPlay
+            // tail before inserting the next album after any Added to Queue (APPEND_QUEUE) items
+            // and ahead of AutoPlay so manual queue additions finish first.
+            if (boundedContextWindow != null) clearBoundedContext()
             dropAutoplayTracksFromQueue()
             val ended = activePlayer.playbackState == Player.STATE_ENDED
-            activePlayer.addMediaItems(fresh.map { it.toMediaItem() })
+            val now = activePlayer.currentMediaItemIndex
+            val insertAt = (now + 1 until activePlayer.mediaItemCount).firstOrNull { idx ->
+                activePlayer.getMediaItemAt(idx).queueTier == com.music.bitchord.data.model.QueueTier.AUTOPLAY
+            } ?: activePlayer.mediaItemCount
+            activePlayer.addMediaItems(insertAt, fresh.map { it.toMediaItem() })
             if (shouldResumeAutoplay(ended, activePlayer.playWhenReady, activePlayer.hasNextMediaItem())) {
                 activePlayer.seekToNextMediaItem()
                 if (activePlayer.playbackState == Player.STATE_IDLE) activePlayer.prepare()

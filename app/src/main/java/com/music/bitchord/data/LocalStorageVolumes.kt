@@ -220,6 +220,41 @@ object LocalStorageVolumes {
         }
     }.getOrDefault(false)
 
+    /** True if this app currently holds a persisted write grant for [treeUri]. */
+    fun hasPersistedSafWritePermission(context: Context, treeUri: String): Boolean = runCatching {
+        val target = Uri.parse(treeUri)
+        context.contentResolver.persistedUriPermissions.any { perm ->
+            perm.isWritePermission && perm.uri == target
+        }
+    }.getOrDefault(false)
+
+    /**
+     * True when [path] lives under an external SD/USB mount root (including OEM
+     * car/DAP/TV mounts such as `/mnt/usb/`, `/mnt/usbhost*`, `/udisk*`) that is
+     * currently unreadable/unmounted. Never flags internal `/storage/emulated/` or `/storage/self/`.
+     */
+    fun isPathOnUnmountedExternalVolume(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        val normalized = path.replace('\\', '/')
+        for (parent in probeParentDirs) {
+            val prefix = "$parent/"
+            if (normalized.startsWith(prefix)) {
+                val volume = normalized.removePrefix(prefix).substringBefore('/')
+                if (volume.isEmpty()) return false
+                if (parent == "/storage" && volume.lowercase(Locale.ROOT) in ignoredVolumeNames) {
+                    return false
+                }
+                return !File("$parent/$volume").canRead()
+            }
+        }
+        for (directRoot in probeDirectRoots) {
+            if (normalized == directRoot || normalized.startsWith("$directRoot/")) {
+                return !File(directRoot).canRead()
+            }
+        }
+        return false
+    }
+
     /** Releases persisted read grants for removed/cleared SAF tree URIs unless used by Downloads. */
     fun releaseSafPermissions(context: Context, treeUris: Collection<String>) {
         val resolver = context.contentResolver

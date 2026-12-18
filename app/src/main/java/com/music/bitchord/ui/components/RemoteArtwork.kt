@@ -23,13 +23,36 @@ import com.music.bitchord.data.remote.RemoteArtworkStore
 @Composable
 fun rememberRemoteArtworkUrl(song: Song?): String? {
     val context = LocalContext.current
-    val key = song?.videoId to song?.thumbnailUrl
-    var resolved by remember(key) { mutableStateOf(song?.thumbnailUrl) }
-    LaunchedEffect(key) {
-        if (song != null && song.thumbnailUrl == null &&
-            (song.videoId.startsWith("webdav:") || song.videoId.startsWith("smb:"))
-        ) {
+    val videoId = song?.videoId
+    val thumb = song?.thumbnailUrl
+    var resolved by remember(videoId, thumb) {
+        mutableStateOf(
+            thumb?.takeIf(String::isNotBlank)
+                ?: song?.takeIf(RemoteArtworkStore::isRemoteSong)?.let { RemoteArtworkStore.peekMemory(it.videoId) },
+        )
+    }
+    LaunchedEffect(videoId, thumb) {
+        if (song != null && resolved == null && RemoteArtworkStore.isRemoteSong(song)) {
             resolved = RemoteArtworkStore.resolveArt(context, song)
+        }
+    }
+    return resolved
+}
+
+/**
+ * Resolves a cover for a group of [songs] (album, artist, folder, or playlist) with
+ * memory-seeded Frame-0 display and bounded sibling-track fallback across SMB/WebDAV
+ * tracks when no folder cover is present.
+ */
+@Composable
+fun rememberRemoteGroupArtworkUrl(songs: List<Song>): String? {
+    if (songs.isEmpty()) return null
+    val context = LocalContext.current
+    val snapshot = remember(songs) { RemoteArtworkStore.inspectGroupMemory(songs) }
+    var resolved by remember(songs, snapshot.coverUrl) { mutableStateOf(snapshot.coverUrl) }
+    LaunchedEffect(songs, snapshot.hasRemote) {
+        if (resolved == null && snapshot.hasRemote) {
+            resolved = RemoteArtworkStore.resolveGroupArt(context, songs)
         }
     }
     return resolved

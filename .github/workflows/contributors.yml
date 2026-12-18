@@ -1,0 +1,88 @@
+name: Contributors Sync
+
+# Keeps the ReChord Contributors SVG (on the orphan `contributors` branch) and
+# MAINTAINERS.md (on `develop`, carried to `main` on release merges) up to date.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, develop]
+  schedule:
+    - cron: '0 0 * * 0'
+
+permissions:
+  contents: read
+
+jobs:
+  contributors-svg:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: contributors-svg
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Draw ReChord contributor grid
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p out
+          python3 .github/scripts/contributors_svg.py --svg out/contributors.svg
+
+      - name: Publish to contributors branch if changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if git fetch -q --depth=1 origin contributors 2>/dev/null \
+             && git show FETCH_HEAD:contributors.svg 2>/dev/null | cmp -s - out/contributors.svg; then
+            echo "Contributors SVG unchanged."
+            exit 0
+          fi
+          cd out
+          git init -q -b contributors
+          git add contributors.svg
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Update ReChord contributors image"
+          git push -f -q "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" contributors
+
+  update-maintainers:
+    # Single-branch owner (`develop`) avoids develop -> main merge conflicts;
+    # release merges carry MAINTAINERS.md cleanly onto `main`.
+    if: github.actor != 'github-actions[bot]' && (github.ref == 'refs/heads/develop' || github.event_name == 'schedule')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: contributors-maintainers-develop
+      cancel-in-progress: false
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+
+      - name: Update MAINTAINERS.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/scripts/contributors_svg.py --maintainers MAINTAINERS.md
+
+      - name: Commit and push if changed
+        run: |
+          if git diff --quiet MAINTAINERS.md; then
+            echo "MAINTAINERS.md unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add MAINTAINERS.md
+          git commit -m "chore: update contributors in MAINTAINERS.md [skip ci]"
+          git pull --rebase origin develop
+          git push origin HEAD:develop

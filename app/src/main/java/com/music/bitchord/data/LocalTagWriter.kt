@@ -1,13 +1,20 @@
 package com.music.bitchord.data
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.LocalTagOverride
-import com.music.bitchord.download.Mp4Tagger
+import com.music.bitchord.data.tags.AudioTagCodecRegistry
+import com.music.bitchord.data.tags.CoverArtSpec
+import com.music.bitchord.data.tags.FlacTagCodec
+import com.music.bitchord.data.tags.Id3TagCodec
+import com.music.bitchord.data.tags.LocalTagStorage
+import com.music.bitchord.data.tags.Mp4StreamingTagCodec
+import com.music.bitchord.data.tags.TagSaveResult
+import com.music.bitchord.data.tags.TagWriteFailureReason
+import com.music.bitchord.download.Downloads
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -19,36 +26,24 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
- * Pure-Kotlin, atomic in-place tag writer for local audio files:
- * - **FLAC**: rewrites `VORBIS_COMMENT` metadata block while preserving `STREAMINFO`,
- *   `PICTURE` artwork, `SEEKTABLE`, and audio frames verbatim.
- * - **MP3**: rewrites ID3v2.3 frames (`TIT2`, `TPE1`, `TALB`, `TPE2`, `TRCK`, `TPOS`,
- *   `TCON`, `TYER`) while preserving `APIC` artwork, unknown frames, and MPEG audio frames.
- * - **M4A/MP4**: delegates to [Mp4Tagger] (preserving embedded artwork via retriever).
- * - **WAV / AIFF / WV / APE / DSF / OGG / OPUS**: saved as an app-only override in
- *   [AppSettings.localMusicTagOverrides] (never touches the file).
+ * Single write owner for local audio tag & artwork edits.
+ *
+ * Delegates container tag rewriting to pure-Kotlin streaming codecs in `data.tags.*`
+ * (covering FLAC, MP3, MP4/M4A/ALAC/M4B, AAC, Ogg Vorbis/Opus, WAV, AIFF, DSF, DFF,
+ * WavPack, Monkey's Audio, and WebM/MKA) and Android storage commits to [LocalTagStorage].
+ *
+ * Never silently hides a failed file write behind an app-only save: file-backed tracks either
+ * update the file on disk or report an explicit permission/error result so the UI can recover
+ * honestly. Split `.cue` tracks remain explicitly app-only to protect shared container files.
  */
 object LocalTagWriter {
 
-    data class EditableTags(
-        val title: String,
-        val artist: String,
-        val album: String,
-        val albumArtist: String,
-        val trackNumber: Int?,
-        val discNumber: Int?,
-        val genre: String,
-        val year: String,
-    )
-
-    sealed class SaveResult {
-        data class Saved(val updatedSong: Song, val appOnly: Boolean) : SaveResult()
-        data class NeedsWritePermission(val mediaUri: Uri) : SaveResult()
-        data class Error(val message: String) : SaveResult()
-    }
+    typealias EditableTags = com.music.bitchord.data.tags.EditableTags
+    typealias SaveResult = TagSaveResult
 
     sealed class BatchArtworkResult {
         data class Saved(
@@ -60,28 +55,34 @@ object LocalTagWriter {
         data class Error(val message: String) : BatchArtworkResult()
     }
 
-    private val DIRECT_WRITE_EXTS = setOf("flac", "mp3", "m4a", "mp4")
-    private const val MAX_MP4_BYTES = 64L * 1024 * 1024
-    private const val MIN_MP4_BYTES = 16L * 1024 * 1024
+    private val ARTWORK_EMBED_EXTS = setOf("flac", "mp3", "m4a", "mp4")
     private const val MAX_TAG_REGION_BYTES = 24 * 1024 * 1024
 
-    private fun maxMp4DirectBytes(): Long {
-        val rt = Runtime.getRuntime()
-        val used = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
-        val freeHeadroom = (rt.maxMemory() - used).coerceAtLeast(0L)
-        // Mp4Tagger allocates ~3x file bytes transiently; scale limit to available headroom.
-        return (freeHeadroom / 4L).coerceIn(MIN_MP4_BYTES, MAX_MP4_BYTES)
-    }
-
+    /** True when [song] is a standalone audio file in a container that supports embedded tag writing. */
     fun supportsDirectFileWrite(song: Song): Boolean {
         if (song.clipStartMs != null) return false
-        val ext = songExtension(song) ?: return false
-        return ext in DIRECT_WRITE_EXTS
+        return AudioTagCodecRegistry.supportsExtension(songExtension(song))
     }
 
     fun songExtension(song: Song): String? =
         song.localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
-            ?: song.localFormat?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+            ?: song.localUri?.substringBefore('?')?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)
+                ?.takeIf { it.isNotBlank() && it.length <= 6 && '/' !in it }
+            ?: song.localFormat?.lowercase(Locale.ROOT)?.let { fmt ->
+                val mapped = if (fmt == "alac") "m4a" else fmt
+                mapped.takeIf { AudioTagCodecRegistry.supportsExtension(it) }
+            }
+
+    private fun buildUpdatedSong(song: Song, tags: EditableTags): Song = song.copy(
+        title = tags.title.trim().ifBlank { song.title },
+        artist = tags.artist.trim().ifBlank { "Unknown Artist" },
+        albumName = tags.album.trim().ifBlank { null },
+        localAlbumArtist = tags.albumArtist.trim().ifBlank { null },
+        trackNumber = tags.trackNumber,
+        localDiscNumber = tags.discNumber,
+        localGenre = tags.genre.trim().ifBlank { null },
+        localYear = FastAudioTagReader.parseYear(tags.year),
+    )
 
     suspend fun saveTags(
         context: Context,
@@ -89,66 +90,97 @@ object LocalTagWriter {
         tags: EditableTags,
         afterSystemGrant: Boolean = false,
     ): SaveResult = withContext(Dispatchers.IO) {
-        val updatedSong = song.copy(
-            title = tags.title.trim().ifBlank { song.title },
-            artist = tags.artist.trim().ifBlank { "Unknown Artist" },
-            albumName = tags.album.trim().ifBlank { null },
-            localAlbumArtist = tags.albumArtist.trim().ifBlank { null },
-            trackNumber = tags.trackNumber,
-            localDiscNumber = tags.discNumber,
-            localGenre = tags.genre.trim().ifBlank { null },
-            localYear = FastAudioTagReader.parseYear(tags.year),
-        )
+        val updatedSong = buildUpdatedSong(song, tags)
+
+        // Split .cue tracks share one physical image file; never clobber sibling tracks on disk.
+        if (song.clipStartMs != null || !supportsDirectFileWrite(song)) {
+            return@withContext saveAppOnlyInternal(context, updatedSong, tags, reason = null)
+        }
+
         val ext = songExtension(song)
-        val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.isFile }
-        val directSupported = song.clipStartMs == null && ext in DIRECT_WRITE_EXTS &&
-            (ext !in setOf("m4a", "mp4") || (file != null && file.length() <= maxMp4DirectBytes()))
-
-        if (!directSupported) {
-            return@withContext saveAppOnly(context, updatedSong, tags)
-        }
-
-        val canDirectFileWrite = file != null && file.canWrite() && LocalFileOps.hasAllFilesAccess()
-        if (canDirectFileWrite && file != null) {
-            val ok = runCatching {
-                when (ext) {
-                    "flac" -> writeFlacFile(file, tags)
-                    "mp3" -> writeMp3File(file, tags)
-                    "m4a", "mp4" -> writeMp4File(file, tags)
-                    else -> false
+        when (val commit = LocalTagStorage.rewriteAndCommit(context, song, ext, tags, afterSystemGrant)) {
+            is LocalTagStorage.CommitResult.Committed -> {
+                val synced = updatedSong.copy(
+                    localFileSizeBytes = commit.sizeBytes.takeIf { it > 0L } ?: updatedSong.localFileSizeBytes,
+                    localDateModifiedSeconds = (commit.lastModifiedMs / 1_000L).takeIf { it > 0L }
+                        ?: updatedSong.localDateModifiedSeconds,
+                )
+                // File on disk is already updated; never let UI teardown/rotation cancel index & metadata sync.
+                withContext(NonCancellable) {
+                    val key = synced.localUri ?: synced.videoId
+                    clearTextOverridesPreservingArtwork(key, synced.videoId)
+                    LocalLibraryIndex.updateSongInPlace(
+                        context = context,
+                        updated = synced,
+                        newLastModifiedMs = commit.lastModifiedMs,
+                        newSizeBytes = commit.sizeBytes,
+                    )
+                    Downloads.updateSavedSongMetadata(synced)
+                    OfflinePlaylists.updateSongMetadata(synced)
                 }
-            }.getOrDefault(false)
-            if (ok) {
-                MediaScannerConnection.scanFile(context.applicationContext, arrayOf(file.path), null, null)
-                val key = updatedSong.localUri ?: updatedSong.videoId
-                clearTextOverridesPreservingArtwork(key, updatedSong.videoId)
-                LocalLibraryIndex.updateSongInPlace(context, updatedSong, newLastModifiedMs = file.lastModified())
-                return@withContext SaveResult.Saved(updatedSong, appOnly = false)
+                TagSaveResult.SavedToFile(synced)
+            }
+            is LocalTagStorage.CommitResult.NeedsWritePermission -> {
+                TagSaveResult.NeedsWritePermission(commit.intentSender)
+            }
+            is LocalTagStorage.CommitResult.Failed -> {
+                TagSaveResult.Error(
+                    message = commit.message,
+                    reason = commit.reason,
+                    canOfferAllFilesSettings = commit.canOfferAllFilesSettings,
+                    canOfferAppOnlyFallback = true,
+                )
             }
         }
+    }
 
-        // Scoped storage fallback (Android 11+ without All-Files access): use content:// write
-        val contentUri = LocalFileOps.resolveMediaStoreUri(context, song)
-        if (contentUri != null) {
-            if (!afterSystemGrant && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-                !LocalFileOps.hasAllFilesAccess()
-            ) {
-                return@withContext SaveResult.NeedsWritePermission(contentUri)
-            }
-            val ok = runCatching { writeViaContentUri(context, contentUri, ext!!, tags) }.getOrDefault(false)
-            if (ok) {
-                if (file != null) {
-                    MediaScannerConnection.scanFile(context.applicationContext, arrayOf(file.path), null, null)
-                }
-                val key = updatedSong.localUri ?: updatedSong.videoId
-                clearTextOverridesPreservingArtwork(key, updatedSong.videoId)
-                LocalLibraryIndex.updateSongInPlace(context, updatedSong, newLastModifiedMs = System.currentTimeMillis())
-                return@withContext SaveResult.Saved(updatedSong, appOnly = false)
-            }
+    /** Explicit app-only save used for split `.cue` tracks or when the user chooses app-only fallback. */
+    suspend fun saveTagsAppOnly(
+        context: Context,
+        song: Song,
+        tags: EditableTags,
+        reason: TagWriteFailureReason? = null,
+    ): TagSaveResult.SavedAppOnly = withContext(Dispatchers.IO) {
+        saveAppOnlyInternal(context, buildUpdatedSong(song, tags), tags, reason)
+    }
+
+    private suspend fun saveAppOnlyInternal(
+        context: Context,
+        updatedSong: Song,
+        tags: EditableTags,
+        reason: TagWriteFailureReason?,
+    ): TagSaveResult.SavedAppOnly {
+        val key = if (updatedSong.clipStartMs != null) updatedSong.videoId else (updatedSong.localUri ?: updatedSong.videoId)
+        val existing = AppSettings.localMusicTagOverrides.value[key]
+            ?: AppSettings.localMusicTagOverrides.value[updatedSong.videoId]
+        val cleared = buildSet {
+            if (updatedSong.albumName == null) add(LocalTagOverride.FIELD_ALBUM)
+            if (updatedSong.localAlbumArtist == null) add(LocalTagOverride.FIELD_ALBUM_ARTIST)
+            if (updatedSong.trackNumber == null) add(LocalTagOverride.FIELD_TRACK_NUMBER)
+            if (updatedSong.localDiscNumber == null) add(LocalTagOverride.FIELD_DISC_NUMBER)
+            if (updatedSong.localGenre == null) add(LocalTagOverride.FIELD_GENRE)
+            if (updatedSong.localYear == null) add(LocalTagOverride.FIELD_YEAR)
         }
-
-        // If direct write failed (e.g. read-only SD card), never lose the user's edit — save app-only.
-        saveAppOnly(context, updatedSong, tags)
+        AppSettings.setLocalTagOverride(
+            key,
+            LocalTagOverride(
+                title = updatedSong.title,
+                artist = updatedSong.artist,
+                albumName = updatedSong.albumName,
+                albumArtist = updatedSong.localAlbumArtist,
+                trackNumber = tags.trackNumber,
+                discNumber = tags.discNumber,
+                genre = updatedSong.localGenre,
+                year = updatedSong.localYear,
+                customArtworkPath = existing?.customArtworkPath,
+                preferEmbeddedCover = existing?.preferEmbeddedCover == true,
+                clearedFields = cleared,
+            ),
+        )
+        LocalLibraryIndex.updateSongInPlace(context, updatedSong)
+        Downloads.updateSavedSongMetadata(updatedSong)
+        OfflinePlaylists.updateSongMetadata(updatedSong)
+        return TagSaveResult.SavedAppOnly(updatedSong, reason)
     }
 
     private fun clearTextOverridesPreservingArtwork(vararg keys: String) {
@@ -167,28 +199,13 @@ object LocalTagWriter {
         }
     }
 
-    private suspend fun saveAppOnly(context: Context, updatedSong: Song, tags: EditableTags): SaveResult {
-        val key = if (updatedSong.clipStartMs != null) updatedSong.videoId else (updatedSong.localUri ?: updatedSong.videoId)
-        val existing = AppSettings.localMusicTagOverrides.value[key]
-            ?: AppSettings.localMusicTagOverrides.value[updatedSong.videoId]
-        AppSettings.setLocalTagOverride(
-            key,
-            LocalTagOverride(
-                title = updatedSong.title,
-                artist = updatedSong.artist,
-                albumName = updatedSong.albumName,
-                albumArtist = updatedSong.localAlbumArtist,
-                trackNumber = tags.trackNumber,
-                discNumber = tags.discNumber,
-                genre = updatedSong.localGenre,
-                year = updatedSong.localYear,
-                customArtworkPath = existing?.customArtworkPath,
-                preferEmbeddedCover = existing?.preferEmbeddedCover == true,
-            ),
-        )
-        LocalLibraryIndex.updateSongInPlace(context, updatedSong)
-        return SaveResult.Saved(updatedSong, appOnly = true)
-    }
+    // ── Legacy / Test Delegation Entry Points ─────────────────────────────
+
+    internal fun rewriteFlacStream(input: InputStream, output: OutputStream, tags: EditableTags): Boolean =
+        FlacTagCodec.rewriteStream(input, output, tags)
+
+    internal fun rewriteMp3Stream(input: InputStream, output: OutputStream, tags: EditableTags): Boolean =
+        Id3TagCodec.rewriteStream(input, output, tags)
 
     // ── Artwork-only batch embedding & app-only fallback ──────────────────
 
@@ -199,10 +216,6 @@ object LocalTagWriter {
         return !ov.customArtworkPath.isNullOrBlank()
     }
 
-    /**
-     * Clears app-only custom artwork overrides for [songs] without touching any audio files.
-     * Restores the track's own embedded / folder cover immediately.
-     */
     suspend fun clearCustomArtworkOverrides(
         context: Context,
         songs: List<Song>,
@@ -236,18 +249,16 @@ object LocalTagWriter {
             decorated.localAlbumArtwork?.let(staleUrls::add)
             updatedList.add(decorated)
         }
-        LocalArtwork.invalidateCoversFor(appContext, staleUrls)
-        LocalLibraryIndex.updateSongsInPlace(appContext, updatedList)
-        LocalGroups.clearCaches()
+        withContext(NonCancellable) {
+            LocalArtwork.invalidateCoversFor(appContext, staleUrls)
+            LocalLibraryIndex.updateSongsInPlace(appContext, updatedList)
+            Downloads.updateSavedSongsMetadata(updatedList, includeArtwork = true)
+            OfflinePlaylists.updateSongsMetadata(updatedList, includeArtwork = true)
+            LocalGroups.clearCaches()
+        }
         BatchArtworkResult.Saved(updatedSongs = updatedList, embeddedCount = 0, appOnlyCount = updatedList.size)
     }
 
-    /**
-     * Replaces artwork for one or more local songs. Embeds JPEG directly into FLAC/MP3/M4A files
-     * without touching any text tags or lyrics, requests a single batch MediaStore write permission
-     * on Android 11+ when needed, and falls back to app-only custom artwork storage for unsupported
-     * formats (WAV/AIFF/WV/APE/DSF) or read-only storage.
-     */
     suspend fun saveArtworkBatch(
         context: Context,
         songs: List<Song>,
@@ -258,16 +269,13 @@ object LocalTagWriter {
         if (songs.isEmpty()) return@withContext BatchArtworkResult.Saved(emptyList(), 0, 0)
         val appContext = context.applicationContext
 
-        // Pre-flight Android 11+ batch write permission for all MediaStore tracks needing it.
         if (!afterSystemGrant && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
             !LocalFileOps.hasAllFilesAccess()
         ) {
             val needUris = songs.mapNotNull { song ->
                 val ext = songExtension(song)
-                val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.isFile }
-                val directSupported = song.clipStartMs == null && ext in DIRECT_WRITE_EXTS &&
-                    (ext !in setOf("m4a", "mp4") || (file == null || file.length() <= maxMp4DirectBytes()))
-                val isSaf = song.localUri?.startsWith("content://com.android.externalstorage") == true
+                val directSupported = song.clipStartMs == null && ext in ARTWORK_EMBED_EXTS
+                val isSaf = LocalSafSupport.isSafDocumentUri(song.localUri)
                 if (!directSupported || isSaf) null else LocalFileOps.resolveMediaStoreUri(appContext, song)
             }.distinct()
             if (needUris.isNotEmpty()) {
@@ -277,12 +285,12 @@ object LocalTagWriter {
 
         val updatedList = ArrayList<Song>(songs.size)
         val modifiedByKey = HashMap<String, Long>(songs.size)
+        val sizeByKey = HashMap<String, Long>(songs.size)
         val scanPaths = ArrayList<String>()
         val staleUrls = HashSet<String>()
         var embeddedCount = 0
         var appOnlyCount = 0
 
-        // Shared custom artwork file for any app-only fallback tracks in this batch.
         var sharedCustomPath: String? = null
         fun ensureCustomArtFile(): String? {
             sharedCustomPath?.let { return it }
@@ -303,8 +311,7 @@ object LocalTagWriter {
 
             val ext = songExtension(song)
             val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.isFile }
-            val directSupported = song.clipStartMs == null && ext in DIRECT_WRITE_EXTS &&
-                (ext !in setOf("m4a", "mp4") || (file == null || file.length() <= maxMp4DirectBytes()))
+            val directSupported = song.clipStartMs == null && ext in ARTWORK_EMBED_EXTS
             val key = if (song.clipStartMs != null) song.videoId else (song.localUri ?: song.videoId)
             val existingOverride = AppSettings.localMusicTagOverrides.value[key]
                 ?: AppSettings.localMusicTagOverrides.value[song.videoId]
@@ -325,17 +332,20 @@ object LocalTagWriter {
                 }
                 if (!embedded) {
                     val safUri = song.localUri
-                        ?.takeIf { it.startsWith("content://com.android.externalstorage") }
+                        ?.takeIf { LocalSafSupport.isSafDocumentUri(it) }
                         ?.let { runCatching { Uri.parse(it) }.getOrNull() }
                     val targetUri = safUri ?: LocalFileOps.resolveMediaStoreUri(appContext, song)
                     if (targetUri != null) {
-                        embedded = runCatching {
+                        val writtenSize = runCatching {
                             writeArtworkViaContentUri(appContext, targetUri, ext, jpeg)
-                        }.getOrDefault(false)
-                        if (embedded) {
-                            newModMs = file?.lastModified()?.takeIf { it > 0L } ?: System.currentTimeMillis()
-                            newSizeBytes = file?.length()?.takeIf { it > 0L }
-                                ?: ((song.localFileSizeBytes ?: 0L) + (jpeg?.bytes?.size ?: 0))
+                        }.getOrNull()
+                        if (writtenSize != null && writtenSize > 0L) {
+                            embedded = true
+                            newModMs = file?.lastModified()?.takeIf { it > 0L }
+                                ?: safUri?.let { LocalSafSupport.queryDocumentLastModified(appContext, it) }
+                                ?: System.currentTimeMillis()
+                            newSizeBytes = writtenSize
+                            file?.path?.let(scanPaths::add)
                         }
                     }
                 }
@@ -359,8 +369,8 @@ object LocalTagWriter {
                 decorated.localAlbumArtwork?.let(staleUrls::add)
                 updatedList.add(decorated)
                 modifiedByKey[key] = newModMs
+                sizeByKey[key] = newSizeBytes
             } else {
-                // App-only fallback: write the new custom art file BEFORE touching the old override.
                 val customPath = ensureCustomArtFile()
                     ?: return@withContext BatchArtworkResult.Error("Could not save custom artwork")
                 appOnlyCount++
@@ -384,9 +394,13 @@ object LocalTagWriter {
         if (scanPaths.isNotEmpty()) {
             MediaScannerConnection.scanFile(appContext, scanPaths.toTypedArray(), null, null)
         }
-        LocalArtwork.invalidateCoversFor(appContext, staleUrls)
-        LocalLibraryIndex.updateSongsInPlace(appContext, updatedList, modifiedByKey)
-        LocalGroups.clearCaches()
+        withContext(NonCancellable) {
+            LocalArtwork.invalidateCoversFor(appContext, staleUrls)
+            LocalLibraryIndex.updateSongsInPlace(appContext, updatedList, modifiedByKey, sizeByKey)
+            Downloads.updateSavedSongsMetadata(updatedList, includeArtwork = true)
+            OfflinePlaylists.updateSongsMetadata(updatedList, includeArtwork = true)
+            LocalGroups.clearCaches()
+        }
 
         BatchArtworkResult.Saved(
             updatedSongs = updatedList,
@@ -402,7 +416,12 @@ object LocalTagWriter {
         preferEmbedded: Boolean,
     ): Song {
         val folder = song.localPath?.let { File(it).parentFile }
-        val sidecars = folder?.let(LocalArtwork::scanDirectoryCovers).orEmpty()
+        val posixSidecars = folder?.let(LocalArtwork::scanDirectoryCovers).orEmpty()
+        val sidecars = if (posixSidecars.isNotEmpty() || !LocalSafSupport.isSafDocumentUri(song.localUri)) {
+            posixSidecars
+        } else {
+            LocalSafSupport.extractExistingSidecarCovers(song)
+        }
         val decorated = LocalArtwork.decorateOne(
             song = song,
             sidecars = sidecars,
@@ -418,7 +437,7 @@ object LocalTagWriter {
     private fun isEmptyOverride(ov: LocalTagOverride): Boolean =
         ov.title == null && ov.artist == null && ov.albumName == null && ov.albumArtist == null &&
             ov.trackNumber == null && ov.discNumber == null && ov.genre == null && ov.year == null &&
-            ov.customArtworkPath == null && !ov.preferEmbeddedCover
+            ov.customArtworkPath == null && !ov.preferEmbeddedCover && ov.clearedFields.isEmpty()
 
     private fun deleteCustomFileIfUnused(path: String?, excludeKey: String) {
         if (path.isNullOrBlank()) return
@@ -432,13 +451,14 @@ object LocalTagWriter {
 
     private fun writeArtworkFile(file: File, ext: String, jpeg: NormalizedJpeg?): Boolean {
         if (ext == "m4a" || ext == "mp4") {
-            if (file.length() > maxMp4DirectBytes()) return false
-            val original = file.readBytes()
-            val rewritten = Mp4Tagger.replaceCover(original, jpeg?.bytes, coverIsPng = false)
-            if (rewritten === original && jpeg != null) return false
             val tmp = File(file.parentFile ?: return false, ".${file.name}.rechord.tmp")
+            val cover = jpeg?.let { CoverArtSpec(bytes = it.bytes, mimeType = "image/jpeg", isPng = false) }
             return try {
-                tmp.writeBytes(rewritten)
+                val ok = Mp4StreamingTagCodec.replaceCoverStreaming(file, tmp, cover)
+                if (!ok) {
+                    tmp.delete()
+                    return false
+                }
                 replaceAtomically(tmp, file)
             } catch (_: Exception) {
                 runCatching { tmp.delete() }
@@ -472,31 +492,27 @@ object LocalTagWriter {
         uri: Uri,
         ext: String,
         jpeg: NormalizedJpeg?,
-    ): Boolean {
+    ): Long? {
         val tmpIn = File.createTempFile("rechord-art-in-", ".$ext", context.cacheDir)
         val tmpOut = File.createTempFile("rechord-art-out-", ".$ext", context.cacheDir)
         return try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tmpIn).use { output -> input.copyTo(output) }
-            } ?: return false
+            } ?: return null
             val ok = when (ext) {
                 "flac" -> FileInputStream(tmpIn).use { i -> FileOutputStream(tmpOut).use { o -> rewriteFlacArtworkOnly(i, o, jpeg) } }
                 "mp3" -> FileInputStream(tmpIn).use { i -> FileOutputStream(tmpOut).use { o -> rewriteMp3ArtworkOnly(i, o, jpeg) } }
                 "m4a", "mp4" -> {
-                    if (tmpIn.length() > maxMp4DirectBytes()) return false
-                    val original = tmpIn.readBytes()
-                    val rewritten = Mp4Tagger.replaceCover(original, jpeg?.bytes, coverIsPng = false)
-                    if (rewritten === original && jpeg != null) return false
-                    tmpOut.writeBytes(rewritten)
-                    true
+                    val cover = jpeg?.let { CoverArtSpec(bytes = it.bytes, mimeType = "image/jpeg", isPng = false) }
+                    Mp4StreamingTagCodec.replaceCoverStreaming(tmpIn, tmpOut, cover)
                 }
                 else -> false
             }
-            if (!ok) return false
-            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                FileInputStream(tmpOut).use { input -> input.copyTo(out) }
-            } ?: return false
-            true
+            if (!ok) return null
+            when (val res = LocalTagStorage.writeTempToContentUri(context, uri, tmpOut, backup = tmpIn)) {
+                is LocalTagStorage.ContentWriteOutcome.Ok -> res.bytesWritten
+                else -> null
+            }
         } finally {
             runCatching { tmpIn.delete() }
             runCatching { tmpOut.delete() }
@@ -523,9 +539,7 @@ object LocalTagWriter {
             totalBlockBytes += len
             if (len < 0 || totalBlockBytes > MAX_TAG_REGION_BYTES) return false
             val payload = readExact(input, len) ?: return false
-            if (type != 6) {
-                blocks.add(type to payload)
-            }
+            if (type != 6) blocks.add(type to payload)
             if (isLast) break
         }
 
@@ -552,14 +566,14 @@ object LocalTagWriter {
     private fun encodeFlacPictureBlock(jpeg: NormalizedJpeg): ByteArray {
         val mime = "image/jpeg".toByteArray(Charsets.ISO_8859_1)
         val out = ByteArrayOutputStream(32 + mime.size + jpeg.bytes.size)
-        writeBe32(out, 3) // Picture type 3 = Cover (front)
+        writeBe32(out, 3)
         writeBe32(out, mime.size)
         out.write(mime)
-        writeBe32(out, 0) // Description length
+        writeBe32(out, 0)
         writeBe32(out, jpeg.width)
         writeBe32(out, jpeg.height)
-        writeBe32(out, 24) // Color depth
-        writeBe32(out, 0) // Indexed colors
+        writeBe32(out, 24)
+        writeBe32(out, 0)
         writeBe32(out, jpeg.bytes.size)
         out.write(jpeg.bytes)
         return out.toByteArray()
@@ -579,7 +593,6 @@ object LocalTagWriter {
         if (firstRead == 10 && prefix[0] == 'I'.code.toByte() && prefix[1] == 'D'.code.toByte() && prefix[2] == '3'.code.toByte()) {
             val major = prefix[3].toInt() and 0xFF
             val flags = prefix[5].toInt() and 0xFF
-            // Avoid corrupting rare tag-level unsynchronized ID3v2 streams.
             if ((flags and 0x80) != 0) return false
             if (major != 3 && major != 4) return false
             targetMajor = major
@@ -593,7 +606,6 @@ object LocalTagWriter {
 
             var pos = 0
             if ((flags and 0x40) != 0 && tagBody.size >= 4) {
-                // Skip extended header (v2.3 excludes 4-byte size field; v2.4 syncsafe includes it).
                 pos = if (major == 4) {
                     ((tagBody[0].toInt() and 0x7F) shl 21) or
                         ((tagBody[1].toInt() and 0x7F) shl 14) or
@@ -631,7 +643,6 @@ object LocalTagWriter {
                 }
                 pos += frameSize
             }
-            // ID3v2.4 footer flag (0x10): skip trailing 10-byte `3DI` footer so it doesn't leak into MPEG audio.
             if (major == 4 && (flags and 0x10) != 0) {
                 readExact(input, 10) ?: return false
             }
@@ -670,11 +681,11 @@ object LocalTagWriter {
         if (jpeg != null && jpeg.bytes.isNotEmpty()) {
             val mime = "image/jpeg".toByteArray(Charsets.ISO_8859_1)
             val apic = ByteArrayOutputStream(mime.size + 4 + jpeg.bytes.size).apply {
-                write(0) // ISO-8859-1 encoding
+                write(0)
                 write(mime)
-                write(0) // NUL-terminated MIME
-                write(3) // Picture type 3 = Cover (front)
-                write(0) // Empty NUL-terminated description
+                write(0)
+                write(3)
+                write(0)
                 write(jpeg.bytes)
             }.toByteArray()
             writeFrame("APIC", byteArrayOf(0, 0), apic)
@@ -706,343 +717,62 @@ object LocalTagWriter {
         out.write(v and 0xFF)
     }
 
-    private fun writeViaContentUri(context: Context, uri: Uri, ext: String, tags: EditableTags): Boolean {
-        val tmpIn = File.createTempFile("rechord-tag-in-", ".$ext", context.cacheDir)
-        val tmpOut = File.createTempFile("rechord-tag-out-", ".$ext", context.cacheDir)
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(tmpIn).use { output -> input.copyTo(output) }
-            } ?: return false
-            val ok = when (ext) {
-                "flac" -> FileInputStream(tmpIn).use { i -> FileOutputStream(tmpOut).use { o -> rewriteFlacStream(i, o, tags) } }
-                "mp3" -> FileInputStream(tmpIn).use { i -> FileOutputStream(tmpOut).use { o -> rewriteMp3Stream(i, o, tags) } }
-                "m4a", "mp4" -> {
-                    val rewritten = rewriteMp4Bytes(tmpIn, tags) ?: return false
-                    tmpOut.writeBytes(rewritten)
-                    true
-                }
-                else -> false
-            }
-            if (!ok) return false
-            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                FileInputStream(tmpOut).use { input -> input.copyTo(out) }
-            } ?: return false
-            true
-        } finally {
-            runCatching { tmpIn.delete() }
-            runCatching { tmpOut.delete() }
-        }
-    }
-
-    // ── FLAC VORBIS_COMMENT atomic writer ─────────────────────────────────
-
-    internal fun writeFlacFile(file: File, tags: EditableTags): Boolean {
-        val tmp = File(file.parentFile ?: return false, ".${file.name}.rechord.tmp")
-        return try {
-            val ok = BufferedInputStream(FileInputStream(file), 64 * 1024).use { input ->
-                BufferedOutputStream(FileOutputStream(tmp), 64 * 1024).use { output ->
-                    rewriteFlacStream(input, output, tags)
-                }
-            }
-            if (!ok) {
-                tmp.delete()
-                return false
-            }
-            replaceAtomically(tmp, file)
-        } catch (_: Exception) {
+    /**
+     * Puts [tmp] in [target]'s place without ever leaving [target] half-written.
+     *
+     * A same-directory rename is atomic. Where that fails — SD cards and Android
+     * FUSE file systems can refuse it — the bytes are copied to a second
+     * `.part` file in the same directory and flushed. That complete copy is
+     * renamed over the target; if the storage refuses that rename too, the
+     * complete copy is written through to the target as a last resort. An
+     * interrupted last write leaves the `.part` file in place, so the new
+     * bytes are never the copy that is lost.
+     */
+    internal fun replaceAtomically(
+        tmp: File,
+        target: File,
+        rename: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
+        copy: (File, File) -> Unit = { from, to -> copyAndSync(from, to) },
+    ): Boolean {
+        if (rename(tmp, target)) return true
+        val parent = target.parentFile ?: run {
             runCatching { tmp.delete() }
-            false
+            return false
         }
-    }
-
-    internal fun rewriteFlacStream(input: InputStream, output: OutputStream, tags: EditableTags): Boolean {
-        val magic = readExact(input, 4) ?: return false
-        if (String(magic, Charsets.ISO_8859_1) != "fLaC") return false
-
-        val blocks = ArrayList<Pair<Int, ByteArray>>()
-        var vendor = "ReChord"
-        val existingComments = LinkedHashMap<String, String>()
-        var totalBlockBytes = 0
-
-        while (true) {
-            val hdr = readExact(input, 4) ?: return false
-            val isLast = (hdr[0].toInt() and 0x80) != 0
-            val type = hdr[0].toInt() and 0x7F
-            val len = ((hdr[1].toInt() and 0xFF) shl 16) or
-                ((hdr[2].toInt() and 0xFF) shl 8) or
-                (hdr[3].toInt() and 0xFF)
-            totalBlockBytes += len
-            if (len < 0 || totalBlockBytes > MAX_TAG_REGION_BYTES) return false
-            val payload = readExact(input, len) ?: return false
-            if (type == 4) {
-                parseVorbisCommentsPreserving(payload, existingComments)?.let { vendor = it }
-            } else {
-                blocks.add(type to payload)
-            }
-            if (isLast) break
-        }
-
-        // Update edited fields while preserving any extra Vorbis comments (ReplayGain, MusicBrainz, etc.)
-        fun putOrRemove(key: String, value: String?) {
-            existingComments.keys.removeAll { it.equals(key, ignoreCase = true) }
-            if (!value.isNullOrBlank()) existingComments[key] = value.trim()
-        }
-        putOrRemove("TITLE", tags.title)
-        putOrRemove("ARTIST", tags.artist)
-        putOrRemove("ALBUM", tags.album)
-        putOrRemove("ALBUMARTIST", tags.albumArtist)
-        existingComments.keys.removeAll { it.equals("ALBUM ARTIST", ignoreCase = true) }
-        putOrRemove("TRACKNUMBER", tags.trackNumber?.toString())
-        putOrRemove("DISCNUMBER", tags.discNumber?.toString())
-        putOrRemove("GENRE", tags.genre)
-        putOrRemove("DATE", tags.year)
-        // Always remove duplicate YEAR alias; preserve Picard ORIGINALDATE unless the user
-        // explicitly cleared the year (so a cleared year cannot snap back on rescan).
-        existingComments.keys.removeAll { it.equals("YEAR", ignoreCase = true) }
-        if (tags.year.isBlank()) {
-            existingComments.keys.removeAll { it.equals("ORIGINALDATE", ignoreCase = true) }
-        }
-
-        val vorbisPayload = encodeVorbisComments(vendor, existingComments)
-        // Insert VORBIS_COMMENT right after STREAMINFO (index 1)
-        val insertIdx = if (blocks.isNotEmpty() && blocks[0].first == 0) 1 else 0
-        blocks.add(insertIdx, 4 to vorbisPayload)
-
-        output.write(magic)
-        for (i in blocks.indices) {
-            val (type, payload) = blocks[i]
-            val lastBit = if (i == blocks.lastIndex) 0x80 else 0
-            val len = payload.size
-            output.write(lastBit or (type and 0x7F))
-            output.write((len ushr 16) and 0xFF)
-            output.write((len ushr 8) and 0xFF)
-            output.write(len and 0xFF)
-            output.write(payload)
-        }
-        input.copyTo(output, bufferSize = 64 * 1024)
-        output.flush()
-        return true
-    }
-
-    private fun parseVorbisCommentsPreserving(data: ByteArray, out: MutableMap<String, String>): String? {
-        if (data.size < 8) return null
-        var off = 0
-        val vendorLen = le32(data, off)
-        off += 4
-        if (vendorLen < 0 || off + vendorLen + 4 > data.size) return null
-        val vendor = String(data, off, vendorLen, Charsets.UTF_8)
-        off += vendorLen
-        val count = le32(data, off)
-        off += 4
-        for (i in 0 until count.coerceIn(0, 1024)) {
-            if (off + 4 > data.size) break
-            val len = le32(data, off)
-            off += 4
-            if (len < 0 || off + len > data.size) break
-            val entry = String(data, off, len, Charsets.UTF_8)
-            off += len
-            val eq = entry.indexOf('=')
-            if (eq > 0) {
-                val k = entry.substring(0, eq).uppercase(Locale.ROOT)
-                val v = entry.substring(eq + 1)
-                out[k] = v
-            }
-        }
-        return vendor
-    }
-
-    private fun encodeVorbisComments(vendor: String, comments: Map<String, String>): ByteArray {
-        val out = ByteArrayOutputStream()
-        val vendorBytes = vendor.toByteArray(Charsets.UTF_8)
-        writeLe32(out, vendorBytes.size)
-        out.write(vendorBytes)
-        writeLe32(out, comments.size)
-        for ((k, v) in comments) {
-            val bytes = "$k=$v".toByteArray(Charsets.UTF_8)
-            writeLe32(out, bytes.size)
-            out.write(bytes)
-        }
-        return out.toByteArray()
-    }
-
-    // ── MP3 ID3v2.3 atomic writer ─────────────────────────────────────────
-
-    internal fun writeMp3File(file: File, tags: EditableTags): Boolean {
-        val tmp = File(file.parentFile ?: return false, ".${file.name}.rechord.tmp")
-        return try {
-            val ok = BufferedInputStream(FileInputStream(file), 64 * 1024).use { input ->
-                BufferedOutputStream(FileOutputStream(tmp), 64 * 1024).use { output ->
-                    rewriteMp3Stream(input, output, tags)
-                }
-            }
-            if (!ok) {
-                tmp.delete()
-                return false
-            }
-            replaceAtomically(tmp, file)
-        } catch (_: Exception) {
-            runCatching { tmp.delete() }
-            false
-        }
-    }
-
-    private val REPLACED_ID3_FRAMES = setOf("TIT2", "TPE1", "TALB", "TPE2", "TRCK", "TPOS", "TCON", "TYER", "TDRC")
-    private val FALLBACK_YEAR_ID3_FRAMES = setOf("TDOR", "TORY")
-
-    internal fun rewriteMp3Stream(input: InputStream, output: OutputStream, tags: EditableTags): Boolean {
-        val preservedFrames = ArrayList<Pair<String, ByteArray>>()
-        val prefix = ByteArray(10)
-        val firstRead = readUpTo(input, prefix)
-        var pendingPrefix: ByteArray? = null
-
-        if (firstRead == 10 && prefix[0] == 'I'.code.toByte() && prefix[1] == 'D'.code.toByte() && prefix[2] == '3'.code.toByte()) {
-            val major = prefix[3].toInt() and 0xFF
-            val flags = prefix[5].toInt() and 0xFF
-            val tagSize = ((prefix[6].toInt() and 0x7F) shl 21) or
-                ((prefix[7].toInt() and 0x7F) shl 14) or
-                ((prefix[8].toInt() and 0x7F) shl 7) or
-                (prefix[9].toInt() and 0x7F)
-            if (tagSize < 0 || tagSize > MAX_TAG_REGION_BYTES) return false
-            val tagBody = readExact(input, tagSize) ?: return false
-            if (major == 3 || major == 4) {
-                var pos = 0
-                if ((flags and 0x40) != 0 && pos + 4 <= tagBody.size) {
-                    val extSize = if (major == 4) {
-                        ((tagBody[pos].toInt() and 0x7F) shl 21) or
-                            ((tagBody[pos + 1].toInt() and 0x7F) shl 14) or
-                            ((tagBody[pos + 2].toInt() and 0x7F) shl 7) or
-                            (tagBody[pos + 3].toInt() and 0x7F)
-                    } else {
-                        ((tagBody[pos].toInt() and 0xFF) shl 24) or
-                            ((tagBody[pos + 1].toInt() and 0xFF) shl 16) or
-                            ((tagBody[pos + 2].toInt() and 0xFF) shl 8) or
-                            (tagBody[pos + 3].toInt() and 0xFF)
-                    }
-                    val skip = if (major == 4) extSize else extSize + 4
-                    if (skip > 0) pos = minOf(pos + skip, tagBody.size)
-                }
-                while (pos + 10 <= tagBody.size) {
-                    if (tagBody[pos] == 0.toByte()) break
-                    val id = String(tagBody, pos, 4, Charsets.ISO_8859_1)
-                    val frameSize = if (major == 4) {
-                        ((tagBody[pos + 4].toInt() and 0x7F) shl 21) or
-                            ((tagBody[pos + 5].toInt() and 0x7F) shl 14) or
-                            ((tagBody[pos + 6].toInt() and 0x7F) shl 7) or
-                            (tagBody[pos + 7].toInt() and 0x7F)
-                    } else {
-                        ((tagBody[pos + 4].toInt() and 0xFF) shl 24) or
-                            ((tagBody[pos + 5].toInt() and 0xFF) shl 16) or
-                            ((tagBody[pos + 6].toInt() and 0xFF) shl 8) or
-                            (tagBody[pos + 7].toInt() and 0xFF)
-                    }
-                    pos += 10
-                    if (frameSize <= 0 || pos + frameSize > tagBody.size) break
-                    if (id !in REPLACED_ID3_FRAMES && !(tags.year.isBlank() && id in FALLBACK_YEAR_ID3_FRAMES)) {
-                        preservedFrames.add(id to tagBody.copyOfRange(pos, pos + frameSize))
-                    }
-                    pos += frameSize
-                }
-            }
-        } else if (firstRead > 0) {
-            pendingPrefix = prefix.copyOf(firstRead)
-        }
-
-        val framesOut = ByteArrayOutputStream()
-        fun writeId3Frame(id: String, payload: ByteArray) {
-            framesOut.write(id.toByteArray(Charsets.ISO_8859_1))
-            val sz = payload.size
-            framesOut.write((sz ushr 24) and 0xFF)
-            framesOut.write((sz ushr 16) and 0xFF)
-            framesOut.write((sz ushr 8) and 0xFF)
-            framesOut.write(sz and 0xFF)
-            framesOut.write(0)
-            framesOut.write(0)
-            framesOut.write(payload)
-        }
-        fun writeTextFrame(id: String, value: String?) {
-            val v = value?.trim()?.takeIf { it.isNotEmpty() } ?: return
-            // ID3v2.3 UTF-16 with BOM (encoding byte = 1) is universally supported by Android & desktop players.
-            val encoded = v.toByteArray(Charsets.UTF_16)
-            val payload = ByteArray(1 + encoded.size)
-            payload[0] = 1
-            System.arraycopy(encoded, 0, payload, 1, encoded.size)
-            writeId3Frame(id, payload)
-        }
-
-        writeTextFrame("TIT2", tags.title)
-        writeTextFrame("TPE1", tags.artist)
-        writeTextFrame("TALB", tags.album)
-        writeTextFrame("TPE2", tags.albumArtist)
-        writeTextFrame("TRCK", tags.trackNumber?.toString())
-        writeTextFrame("TPOS", tags.discNumber?.toString())
-        writeTextFrame("TCON", tags.genre)
-        writeTextFrame("TYER", tags.year)
-        for ((id, payload) in preservedFrames) {
-            writeId3Frame(id, payload)
-        }
-
-        val bodyBytes = framesOut.toByteArray()
-        val sz = bodyBytes.size
-        output.write(
-            byteArrayOf(
-                'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(),
-                3, 0, 0, // ID3v2.3.0, flags=0
-                ((sz ushr 21) and 0x7F).toByte(),
-                ((sz ushr 14) and 0x7F).toByte(),
-                ((sz ushr 7) and 0x7F).toByte(),
-                (sz and 0x7F).toByte(),
-            ),
-        )
-        output.write(bodyBytes)
-        if (pendingPrefix != null) output.write(pendingPrefix)
-        input.copyTo(output, bufferSize = 64 * 1024)
-        output.flush()
-        return true
-    }
-
-    // ── M4A/MP4 writer (via existing Mp4Tagger) ───────────────────────────
-
-    private fun writeMp4File(file: File, tags: EditableTags): Boolean {
-        val rewritten = rewriteMp4Bytes(file, tags) ?: return false
-        val tmp = File(file.parentFile ?: return false, ".${file.name}.rechord.tmp")
-        return try {
-            tmp.writeBytes(rewritten)
-            replaceAtomically(tmp, file)
-        } catch (_: Exception) {
-            runCatching { tmp.delete() }
-            false
-        }
-    }
-
-    private fun rewriteMp4Bytes(file: File, tags: EditableTags): ByteArray? {
-        if (file.length() > maxMp4DirectBytes()) return null
-        return Mp4Tagger.replaceTagsOrNull(
-            bytes = file.readBytes(),
-            title = tags.title,
-            artist = tags.artist,
-            album = tags.album.trim().ifBlank { null },
-            albumArtist = tags.albumArtist.trim().ifBlank { null },
-            trackNumber = tags.trackNumber,
-            discNumber = tags.discNumber,
-            genre = tags.genre.trim().ifBlank { null },
-            year = tags.year.trim().ifBlank { null },
-        )
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────────────
-
-    private fun replaceAtomically(tmp: File, target: File): Boolean {
-        if (tmp.renameTo(target)) return true
-        // Cross-filesystem or Android FUSE fallback: copy bytes in place then delete temp.
-        return try {
-            FileInputStream(tmp).use { input ->
-                FileOutputStream(target, false).use { output -> input.copyTo(output, 64 * 1024) }
-            }
-            tmp.delete()
+        val staged = File(parent, ".${target.name}.rechord.part")
+        val stagedOk = try {
+            copy(tmp, staged)
             true
         } catch (_: Exception) {
+            runCatching { staged.delete() }
             runCatching { tmp.delete() }
             false
+        }
+        if (!stagedOk) return false
+
+        if (rename(staged, target)) {
+            runCatching { tmp.delete() }
+            return true
+        }
+
+        return try {
+            copy(staged, target)
+            runCatching { staged.delete() }
+            runCatching { tmp.delete() }
+            true
+        } catch (_: Exception) {
+            // Keep the complete staged copy: the target write may have been cut off.
+            runCatching { tmp.delete() }
+            false
+        }
+    }
+
+    private fun copyAndSync(source: File, target: File) {
+        FileInputStream(source).use { input ->
+            FileOutputStream(target, false).use { output ->
+                input.copyTo(output, 64 * 1024)
+                output.fd.sync()
+            }
         }
     }
 
@@ -1066,18 +796,5 @@ object LocalTagWriter {
             off += n
         }
         return off
-    }
-
-    private fun le32(b: ByteArray, o: Int): Int =
-        (b[o].toInt() and 0xFF) or
-            ((b[o + 1].toInt() and 0xFF) shl 8) or
-            ((b[o + 2].toInt() and 0xFF) shl 16) or
-            ((b[o + 3].toInt() and 0xFF) shl 24)
-
-    private fun writeLe32(out: ByteArrayOutputStream, v: Int) {
-        out.write(v and 0xFF)
-        out.write((v ushr 8) and 0xFF)
-        out.write((v ushr 16) and 0xFF)
-        out.write((v ushr 24) and 0xFF)
     }
 }

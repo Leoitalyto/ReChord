@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -56,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +74,7 @@ import com.music.bitchord.data.FastAudioTagReader
 import com.music.bitchord.data.LocalAudioMetadata
 import com.music.bitchord.data.LocalFileOps
 import com.music.bitchord.data.LocalTagWriter
+import com.music.bitchord.data.tags.TagSaveResult
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.ui.theme.AccentRed
@@ -79,6 +84,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LocalTagEditorDialog(
     song: Song,
@@ -105,47 +111,95 @@ internal fun LocalTagEditorDialog(
     var year by remember(song.videoId) {
         mutableStateOf(song.localYear?.takeIf { it in 1000..2999 }?.toString().orEmpty())
     }
+    var userEditedGenre by remember(song.videoId) { mutableStateOf(false) }
+    var userEditedYear by remember(song.videoId) { mutableStateOf(false) }
+    var hydrating by remember(song.videoId) { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
-    var showAllFilesPrompt by remember { mutableStateOf(false) }
+    var errorNotice by remember(song.videoId) { mutableStateOf<String?>(null) }
+    var canOfferAllFiles by remember(song.videoId) { mutableStateOf(false) }
+    var canOfferAppOnly by remember(song.videoId) { mutableStateOf(false) }
     var pendingTags by remember { mutableStateOf<LocalTagWriter.EditableTags?>(null) }
+    val mayNeedAllFilesPrompt = remember(song.videoId) {
+        directWrite &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+            !LocalFileOps.hasAllFilesAccess() &&
+            !AppSettings.localAllFilesPromptShown.value &&
+            LocalFileOps.allFilesSettingsIntent(context) != null
+    }
+    var checkingAllFilesAccess by remember(song.videoId) { mutableStateOf(mayNeedAllFilesPrompt) }
+    var showAllFilesPrompt by remember(song.videoId) { mutableStateOf(false) }
 
-    LaunchedEffect(song.videoId) {
-        val (loadedGenre, loadedYear) = withContext(Dispatchers.IO) {
-            val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.canRead() }
-            val ret = LocalAudioMetadata.extractFromRetriever(
-                context = context,
-                file = file,
-                uriString = song.localUri,
-            )
-            ret.genre.orEmpty() to (ret.year?.toString().orEmpty())
+    LaunchedEffect(song.videoId, mayNeedAllFilesPrompt) {
+        if (!mayNeedAllFilesPrompt) return@LaunchedEffect
+        try {
+            showAllFilesPrompt = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.music.bitchord.data.tags.LocalTagStorage.needsAllFilesAccessForEdit(context, song)
+                }.getOrDefault(false)
+            }
+        } finally {
+            checkingAllFilesAccess = false
         }
-        if (genre.isEmpty()) genre = loadedGenre
-        if (year.isEmpty()) year = loadedYear
     }
 
-    fun executeSave(tags: LocalTagWriter.EditableTags, afterGrant: Boolean, requestWriteLauncher: (IntentSenderRequest) -> Unit) {
+    LaunchedEffect(song.videoId) {
+        try {
+            val (loadedGenre, loadedYear) = withContext(Dispatchers.IO) {
+                val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.canRead() }
+                val fast = file?.let(FastAudioTagReader::readFile)
+                val ret = if (fast?.genre == null || fast.year == null) {
+                    LocalAudioMetadata.extractFromRetriever(
+                        context = context,
+                        file = file,
+                        uriString = song.localUri,
+                    )
+                } else {
+                    null
+                }
+                val g = FastAudioTagReader.cleanId3Genre(fast?.genre ?: ret?.genre, allowBareNumeric = false).orEmpty()
+                val y = (fast?.year ?: ret?.year)?.takeIf { it in 1000..2999 }?.toString().orEmpty()
+                g to y
+            }
+            if (!userEditedGenre && genre.isEmpty() && loadedGenre.isNotEmpty()) genre = loadedGenre
+            if (!userEditedYear && year.isEmpty() && loadedYear.isNotEmpty()) year = loadedYear
+        } finally {
+            hydrating = false
+        }
+    }
+
+    fun executeSave(
+        tags: LocalTagWriter.EditableTags,
+        afterGrant: Boolean,
+        requestWriteLauncher: (IntentSenderRequest) -> Unit,
+    ) {
         saving = true
+        errorNotice = null
+        canOfferAllFiles = false
+        canOfferAppOnly = false
         scope.launch {
             when (val res = LocalTagWriter.saveTags(context, song, tags, afterSystemGrant = afterGrant)) {
-                is LocalTagWriter.SaveResult.Saved -> {
+                is TagSaveResult.SavedToFile -> {
                     saving = false
                     Toast.makeText(context, R.string.local_edit_tags_saved, Toast.LENGTH_SHORT).show()
                     onSaved(res.updatedSong)
                     onDismiss()
                 }
-                is LocalTagWriter.SaveResult.NeedsWritePermission -> {
+                is TagSaveResult.SavedAppOnly -> {
                     saving = false
-                    val pi = LocalFileOps.createWriteRequestIntent(context, res.mediaUri)
-                    if (pi != null) {
-                        pendingTags = tags
-                        requestWriteLauncher(IntentSenderRequest.Builder(pi.intentSender).build())
-                    } else {
-                        Toast.makeText(context, R.string.local_edit_tags_failed, Toast.LENGTH_SHORT).show()
-                    }
+                    Toast.makeText(context, R.string.local_edit_tags_saved_app_only, Toast.LENGTH_SHORT).show()
+                    onSaved(res.updatedSong)
+                    onDismiss()
                 }
-                is LocalTagWriter.SaveResult.Error -> {
+                is TagSaveResult.NeedsWritePermission -> {
                     saving = false
-                    Toast.makeText(context, R.string.local_edit_tags_failed, Toast.LENGTH_SHORT).show()
+                    pendingTags = tags
+                    requestWriteLauncher(IntentSenderRequest.Builder(res.intentSender).build())
+                }
+                is TagSaveResult.Error -> {
+                    saving = false
+                    errorNotice = context.getString(R.string.local_edit_tags_failed)
+                    canOfferAllFiles = res.canOfferAllFilesSettings
+                    canOfferAppOnly = res.canOfferAppOnlyFallback
                 }
             }
         }
@@ -158,6 +212,10 @@ internal fun LocalTagEditorDialog(
         pendingTags = null
         if (result.resultCode == Activity.RESULT_OK && tags != null) {
             executeSave(tags, afterGrant = true) {}
+        } else if (tags != null) {
+            errorNotice = context.getString(R.string.local_edit_tags_permission_denied)
+            canOfferAllFiles = !LocalFileOps.hasAllFilesAccess() && LocalFileOps.allFilesSettingsIntent(context) != null
+            canOfferAppOnly = true
         }
     }
 
@@ -172,20 +230,16 @@ internal fun LocalTagEditorDialog(
         year = year.trim(),
     )
 
-    if (showAllFilesPrompt) {
-        LocalAllFilesAccessPromptDialog(
-            onOpenSettings = {
-                showAllFilesPrompt = false
-                AppSettings.markLocalAllFilesPromptShown()
-                LocalFileOps.allFilesSettingsIntent(context)?.let { runCatching { context.startActivity(it) } }
-            },
-            onContinueWithPrompt = {
-                showAllFilesPrompt = false
-                AppSettings.markLocalAllFilesPromptShown()
-                executeSave(currentTags(), afterGrant = false) { writePermissionLauncher.launch(it) }
-            },
-            onDismiss = { showAllFilesPrompt = false },
-        )
+    fun saveAppOnlyFallback() {
+        saving = true
+        errorNotice = null
+        scope.launch {
+            val res = LocalTagWriter.saveTagsAppOnly(context, song, currentTags())
+            saving = false
+            Toast.makeText(context, R.string.local_edit_tags_saved_app_only, Toast.LENGTH_SHORT).show()
+            onSaved(res.updatedSong)
+            onDismiss()
+        }
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -198,20 +252,46 @@ internal fun LocalTagEditorDialog(
         cursorColor = scheme.primary,
     )
 
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.screenWidthDp >= 560 && configuration.screenWidthDp > configuration.screenHeightDp
+
+    if (checkingAllFilesAccess) return
+    if (showAllFilesPrompt) {
+        LocalAllFilesAccessPromptDialog(
+            onOpenSettings = {
+                showAllFilesPrompt = false
+                AppSettings.markLocalAllFilesPromptShown()
+                LocalFileOps.allFilesSettingsIntent(context)?.let { runCatching { context.startActivity(it) } }
+                onDismiss()
+            },
+            onContinueWithPrompt = {
+                showAllFilesPrompt = false
+                AppSettings.markLocalAllFilesPromptShown()
+            },
+            onDismiss = {
+                showAllFilesPrompt = false
+                onDismiss()
+            },
+        )
+        return
+    }
+
     Dialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 8.dp else 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val isLandscape = maxWidth >= 560.dp && maxHeight < maxWidth
-            val dialogWidth = if (isLandscape) (maxWidth * 0.90f).coerceAtMost(640.dp) else maxWidth.coerceAtMost(480.dp)
-            val dialogMaxHeight = (maxHeight * 0.92f).coerceAtMost(if (isLandscape) 480.dp else 700.dp)
+            val dialogWidth = if (isLandscape) (maxWidth * 0.92f).coerceAtMost(640.dp) else maxWidth.coerceAtMost(480.dp)
+            val dialogMaxHeight = (maxHeight * 0.96f).coerceAtMost(if (isLandscape) 520.dp else 700.dp)
 
             val dialogShape = RoundedCornerShape(24.dp)
 
@@ -230,7 +310,7 @@ internal fun LocalTagEditorDialog(
                 },
                 tonalElevation = 0.dp,
             ) {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(if (isLandscape) 12.dp else 16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -291,19 +371,22 @@ internal fun LocalTagEditorDialog(
                                         .background(scheme.surfaceVariant),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (!song.thumbnailUrl.isNullOrBlank()) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Album,
+                                        contentDescription = null,
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                    val thumbModel = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(
+                                        song.thumbnailUrl,
+                                        com.music.bitchord.data.model.ROW_ART_PX,
+                                    )
+                                    if (thumbModel != null) {
                                         coil3.compose.AsyncImage(
-                                            model = song.thumbnailUrl,
+                                            model = thumbModel,
                                             contentDescription = null,
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                             modifier = Modifier.fillMaxWidth().height(52.dp),
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Album,
-                                            contentDescription = null,
-                                            tint = scheme.onSurfaceVariant,
-                                            modifier = Modifier.size(24.dp),
                                         )
                                     }
                                 }
@@ -327,6 +410,7 @@ internal fun LocalTagEditorDialog(
                                 val artworkPillShape = CircleShape
                                 Box(
                                     modifier = Modifier
+                                        .widthIn(max = 132.dp)
                                         .heightIn(min = 38.dp)
                                         .clip(artworkPillShape)
                                         .background(
@@ -340,7 +424,7 @@ internal fun LocalTagEditorDialog(
                                             }
                                         )
                                         .clickable(enabled = !saving, onClick = onChangeArtwork)
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -350,6 +434,7 @@ internal fun LocalTagEditorDialog(
                                         color = if (!saving) scheme.onSurface else scheme.onSurface.copy(alpha = 0.4f),
                                         maxLines = 1,
                                         softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -454,33 +539,95 @@ internal fun LocalTagEditorDialog(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        if (directWrite) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = genre,
+                                onValueChange = {
+                                    userEditedGenre = true
+                                    genre = it
+                                },
+                                label = { Text(stringResource(R.string.local_edit_tags_field_genre)) },
+                                singleLine = true,
+                                colors = fieldColors,
+                                modifier = Modifier.weight(1.4f),
+                            )
+                            OutlinedTextField(
+                                value = year,
+                                onValueChange = {
+                                    userEditedYear = true
+                                    year = it.filter(Char::isDigit).take(4)
+                                },
+                                label = { Text(stringResource(R.string.local_edit_tags_field_year)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                colors = fieldColors,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (errorNotice != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(scheme.onSurface.copy(alpha = 0.06f))
+                                    .border(1.dp, scheme.outline.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                OutlinedTextField(
-                                    value = genre,
-                                    onValueChange = { genre = it },
-                                    label = { Text(stringResource(R.string.local_edit_tags_field_genre)) },
-                                    singleLine = true,
-                                    colors = fieldColors,
-                                    modifier = Modifier.weight(1.4f),
+                                Text(
+                                    text = errorNotice.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurface,
                                 )
-                                OutlinedTextField(
-                                    value = year,
-                                    onValueChange = { year = it.filter(Char::isDigit).take(4) },
-                                    label = { Text(stringResource(R.string.local_edit_tags_field_year)) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    colors = fieldColors,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                if (canOfferAllFiles || canOfferAppOnly) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (canOfferAllFiles) {
+                                            TextButton(
+                                                onClick = {
+                                                    LocalFileOps.allFilesSettingsIntent(context)?.let {
+                                                        runCatching { context.startActivity(it) }
+                                                    }
+                                                },
+                                                enabled = !saving,
+                                                colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.local_edit_tags_grant_all_files_action),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (canOfferAppOnly) {
+                                            TextButton(
+                                                onClick = { saveAppOnlyFallback() },
+                                                enabled = !saving && title.isNotBlank(),
+                                                colors = ButtonDefaults.textButtonColors(contentColor = scheme.primary),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.local_edit_tags_save_app_only_action),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(if (isLandscape) 8.dp else 12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -492,23 +639,21 @@ internal fun LocalTagEditorDialog(
                             colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
-                            Text(stringResource(R.string.cancel))
+                            Text(
+                                text = stringResource(R.string.cancel),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         Spacer(Modifier.width(8.dp))
                         Button(
                             onClick = {
-                                if (directWrite && !LocalFileOps.hasAllFilesAccess() &&
-                                    !AppSettings.localAllFilesPromptShown.value &&
-                                    LocalFileOps.allFilesSettingsIntent(context) != null
-                                ) {
-                                    showAllFilesPrompt = true
-                                } else {
-                                    executeSave(currentTags(), afterGrant = false) {
-                                        writePermissionLauncher.launch(it)
-                                    }
+                                executeSave(currentTags(), afterGrant = false) {
+                                    writePermissionLauncher.launch(it)
                                 }
                             },
-                            enabled = !saving && title.isNotBlank(),
+                            enabled = !saving && !hydrating && title.isNotBlank(),
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = scheme.primary,
@@ -523,7 +668,13 @@ internal fun LocalTagEditorDialog(
                                     color = scheme.onPrimary,
                                 )
                             } else {
-                                Text(stringResource(R.string.done), fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = stringResource(R.string.done),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -613,12 +764,25 @@ internal fun LocalDeleteFromDeviceDialog(
 
     AlertDialog(
         onDismissRequest = { if (!deleting) onDismiss() },
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         containerColor = scheme.surface,
         titleContentColor = scheme.onSurface,
         textContentColor = scheme.onSurfaceVariant,
         tonalElevation = 0.dp,
-        title = { Text(stringResource(R.string.local_delete_confirm_title), fontWeight = FontWeight.SemiBold) },
-        text = { Text(message) },
+        title = {
+            Text(
+                text = stringResource(R.string.local_delete_confirm_title),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
         confirmButton = {
             TextButton(
                 onClick = {
@@ -634,7 +798,13 @@ internal fun LocalDeleteFromDeviceDialog(
                 enabled = !deleting,
                 colors = ButtonDefaults.textButtonColors(contentColor = AccentRed),
             ) {
-                Text(stringResource(R.string.local_delete_from_device), fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = stringResource(R.string.local_delete_from_device),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         },
         dismissButton = {
@@ -643,7 +813,12 @@ internal fun LocalDeleteFromDeviceDialog(
                 enabled = !deleting,
                 colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
             ) {
-                Text(stringResource(R.string.cancel))
+                Text(
+                    text = stringResource(R.string.cancel),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         },
     )
@@ -658,18 +833,37 @@ private fun LocalAllFilesAccessPromptDialog(
     val scheme = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         containerColor = scheme.surface,
         titleContentColor = scheme.onSurface,
         textContentColor = scheme.onSurfaceVariant,
         tonalElevation = 0.dp,
-        title = { Text(stringResource(R.string.local_all_files_prompt_title), fontWeight = FontWeight.SemiBold) },
-        text = { Text(stringResource(R.string.local_all_files_prompt_message)) },
+        title = {
+            Text(
+                text = stringResource(R.string.local_all_files_prompt_title),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.local_all_files_prompt_message),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
         confirmButton = {
             TextButton(
                 onClick = onOpenSettings,
                 colors = ButtonDefaults.textButtonColors(contentColor = scheme.primary),
             ) {
-                Text(stringResource(R.string.local_all_files_open_settings), fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = stringResource(R.string.local_all_files_open_settings),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         },
         dismissButton = {
@@ -677,7 +871,12 @@ private fun LocalAllFilesAccessPromptDialog(
                 onClick = onContinueWithPrompt,
                 colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurfaceVariant),
             ) {
-                Text(stringResource(R.string.local_all_files_continue_prompt))
+                Text(
+                    text = stringResource(R.string.local_all_files_continue_prompt),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         },
     )

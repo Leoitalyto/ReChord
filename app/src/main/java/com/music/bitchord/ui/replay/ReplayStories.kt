@@ -825,15 +825,21 @@ internal fun Cover(
         .size(size)
         .let { if (elevated) it.shadow(18.dp, shape, clip = false) else it }
         .clip(shape)
-    when {
-        url != null -> AsyncImage(
-            model = url.artworkAt(px),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = base,
-        )
-        fallbackText.isNotBlank() -> Box(base) { InitialTile(fallbackText, size, shape) }
-        else -> Box(base.background(Color.White.copy(alpha = 0.10f)))
+    Box(base) {
+        if (fallbackText.isNotBlank()) {
+            InitialTile(fallbackText, size, shape)
+        } else {
+            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.10f)))
+        }
+        val artModel = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(url.artworkAt(px), px)
+        if (artModel != null) {
+            AsyncImage(
+                model = artModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 

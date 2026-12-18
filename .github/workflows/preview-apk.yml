@@ -12,7 +12,9 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  # write: each develop build is also published as a release, which is where
+  # the in-app updater looks for new versions.
+  contents: write
 
 jobs:
   build-preview:
@@ -181,6 +183,7 @@ jobs:
           apk_out="preview-assets/ReChord-Preview-v${expected_version}-b${GITHUB_RUN_NUMBER}-${build_date}-arm64.apk"
           cp "${apks[0]}" "$apk_out"
           echo "apk_path=$apk_out" >> "$GITHUB_OUTPUT"
+          echo "version=$expected_version" >> "$GITHUB_OUTPUT"
           echo "Preview signer, package and version verified: $(basename "$apk_out")"
 
       - name: Upload Preview APK (unzipped)
@@ -190,3 +193,28 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+
+      # The in-app updater reads this repository's latest release, so every
+      # develop build reaches installed apps as an update that keeps the
+      # Giradischi skin, the package name and the signing key.
+      - name: Publish release for the in-app updater
+        if: github.ref == 'refs/heads/develop'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APK: ${{ steps.verify-preview.outputs.apk_path }}
+          VERSION: ${{ steps.verify-preview.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}-b${GITHUB_RUN_NUMBER}"
+          notes=$(printf '%s\n\n%s' \
+            "ReChord ${VERSION} con il Giradischi (build ${GITHUB_RUN_NUMBER})." \
+            "Si installa sopra la versione attuale: impostazioni, brani e Giradischi restano.")
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$APK" --clobber
+          else
+            gh release create "$tag" "$APK" --target "$GITHUB_SHA" \
+              --title "ReChord Giradischi ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+              --notes "$notes" --latest
+          fi

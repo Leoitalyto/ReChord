@@ -115,7 +115,8 @@ class LocalGroupsTest {
         assertEquals(listOf("My Card", "Rock"), named.map { it.title })
         assertEquals(listOf("", "My Card / Music"), named.map { it.subtitle })
         assertEquals(LocalGroups.directoryPageId("local:all", root), named.first().browseId)
-        assertEquals(listOf("nested", "root"), LocalGroups.songsOf(named.first().browseId, tracks).map { it.videoId })
+        // Folder default order groups by natural directory path (direct files before nested subfolders).
+        assertEquals(listOf("root", "nested"), LocalGroups.songsOf(named.first().browseId, tracks).map { it.videoId })
 
         val unnamed = LocalGroups.foldersOf("local:all", tracks, mapOf(root to "1A2B-3C4D"))
         assertEquals(listOf("External Storage", "Rock"), unnamed.map { it.title })

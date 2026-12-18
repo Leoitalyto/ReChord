@@ -204,8 +204,15 @@ object LastPlayed {
         val path: String? = null,
         val duration: String? = null,
         val album: String? = null,
+        val artistId: String? = null,
+        val albumId: String? = null,
+        val setVideoId: String? = null,
         val explicit: Boolean? = null,
         val video: Boolean = false,
+        val videoOrigin: Boolean? = null,
+        val sourceQuality: String? = null,
+        val sourceHiRes: Boolean = false,
+        val downloadFormat: String? = null,
         val radio: String? = null,
         val source: String? = null,
         val sourceType: String? = null,
@@ -217,6 +224,7 @@ object LastPlayed {
             val resolvedTier = when (tier) {
                 "USER_QUEUE" -> com.music.bitchord.data.model.QueueTier.USER_QUEUE
                 "CONTEXT" -> com.music.bitchord.data.model.QueueTier.CONTEXT
+                "APPEND_QUEUE" -> com.music.bitchord.data.model.QueueTier.APPEND_QUEUE
                 "AUTOPLAY" -> com.music.bitchord.data.model.QueueTier.AUTOPLAY
                 else -> if (auto) com.music.bitchord.data.model.QueueTier.AUTOPLAY else com.music.bitchord.data.model.QueueTier.CONTEXT
             }
@@ -226,9 +234,15 @@ object LastPlayed {
                 artist = artist,
                 thumbnailUrl = artwork,
                 durationText = duration,
+                artistId = artistId,
+                albumId = albumId,
                 albumName = album,
+                setVideoId = setVideoId,
                 isExplicit = explicit,
                 isVideo = video,
+                isVideoOrigin = videoOrigin ?: video,
+                sourceQuality = sourceQuality,
+                sourceHiRes = sourceHiRes,
                 queueTier = resolvedTier,
                 queueEntryId = entryId,
                 radioName = radio,
@@ -238,6 +252,7 @@ object LastPlayed {
                 },
                 playbackSourceId = sourceId,
                 localUri = local,
+                downloadFormat = downloadFormat,
                 localPath = path,
                 clipStartMs = clipStartMs,
                 clipEndMs = clipEndMs,
@@ -257,8 +272,15 @@ object LastPlayed {
                 path = song.localPath,
                 duration = song.durationText,
                 album = song.albumName,
+                artistId = song.artistId,
+                albumId = song.albumId,
+                setVideoId = song.setVideoId,
                 explicit = song.isExplicit,
                 video = song.isVideo,
+                videoOrigin = song.isVideoOrigin,
+                sourceQuality = song.sourceQuality,
+                sourceHiRes = song.sourceHiRes,
+                downloadFormat = song.downloadFormat,
                 radio = song.radioName,
                 source = song.playbackSource,
                 sourceType = song.playbackSourceType?.name,

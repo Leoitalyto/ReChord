@@ -1450,6 +1450,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">Lời bài hát tương tác</string>
     <string name="poster_interactive_lyrics_subtitle">Hiển thị lời bài hát động sinh động trên màn hình Poster</string>
+    <string name="poster_animated_artwork">Ảnh bìa động</string>
+    <string name="poster_animated_artwork_subtitle">Phát ảnh bìa động và Spotify Canvas bên trong ảnh bìa Poster</string>
     <string name="find_a_playlist">Tìm danh sách phát</string>
     <string name="no_playlists_match">Không có danh sách phát nào khớp với “%1$s”</string>
     <string name="hide_lyrics_preview">Ẩn lời bài hát</string>
@@ -1542,6 +1544,10 @@
     <string name="spatial_audio_on_subtitle">Âm thanh không gian đang BẬT</string>
     <string name="auto_romanize_lyrics">Tự động phiên âm Latinh lời bài hát</string>
     <string name="auto_romanize_lyrics_subtitle">Tự động hiển thị cách phát âm Latinh cho lời bài hát không phải chữ Latinh</string>
+    <string name="auto_translate_lyrics">Tự động dịch lời bài hát</string>
+    <string name="auto_translate_lyrics_subtitle">Tự động dịch lời bài hát tiếng nước ngoài khi tải</string>
+    <string name="swap_translated_lyrics">Hoán đổi lời bài hát đã dịch</string>
+    <string name="swap_translated_lyrics_subtitle">Hiển thị lời dịch hoặc phiên âm làm chữ chính và lời gốc ở bên dưới</string>
     <string name="local_setup_title">Quét nhạc trên thiết bị</string>
     <string name="local_setup_subtitle">Chọn quét tất cả thư mục âm thanh hoặc chỉ định các thư mục cụ thể.</string>
     <string name="local_search_all_folders">Tìm trong tất cả thư mục</string>
@@ -1638,6 +1644,13 @@
     <string name="sort_duration">Thời lượng</string>
     <string name="sort_sample_rate_label">Tần số lấy mẫu</string>
     <string name="sort_track_count">Số bài hát</string>
+    <string name="sort_folder_path">Đường dẫn thư mục</string>
+    <string name="sort_file_size">Kích thước tệp</string>
+    <string name="local_ignore_articles_title">Bỏ qua mạo từ đầu tên</string>
+    <string name="local_ignore_articles_subtitle">Cách xử lý \"The\", \"A\" và \"An\" khi sắp xếp Nhạc trên máy</string>
+    <string name="local_ignore_articles_off">Tắt</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">Đĩa %1$d</string>
     <string name="local_open_folder">Mở thư mục</string>
     <string name="export_playlist">Xuất danh sách phát (.m3u8)</string>
@@ -1658,7 +1671,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1879,4 +1896,10 @@
     <string name="drive_over_cellular">Đồng bộ qua dữ liệu di động</string>
     <string name="drive_over_cellular_subtitle">Khi tắt, đồng bộ tự động sẽ chờ Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Xóa khỏi hàng đợi</string>
+    <string name="tape_deck_appearance">Giao diện đầu băng</string>
+    <string name="tape_deck_whole_reels">Cuộn băng đầy đủ khi xoay ngang</string>
+    <string name="tape_deck_whole_reels_subtitle">Khi xoay ngang, hiện cả hai cuộn băng đầy đủ thay vì bị cắt ở mép màn hình</string>
+    <string name="tape_deck_reels_level">Xếp cuộn băng ngang hàng</string>
+    <string name="tape_deck_reels_level_subtitle">Đặt các cuộn băng đầy đủ ngang hàng nhau thay vì so le</string>
 </resources>

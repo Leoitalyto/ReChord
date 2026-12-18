@@ -2,12 +2,17 @@ package com.music.bitchord.data.lyrics
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import com.music.bitchord.data.DebugLog as Log
+import com.music.bitchord.data.remote.EmbeddedArt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 
 /**
  * The lyrics already sitting inside a downloaded file.
@@ -99,9 +104,17 @@ object EmbeddedLyrics {
     fun isSynced(lines: List<LyricLine>): Boolean = lines.any { it.timeMs > 0L }
 
     /** The raw LRC text for the file, preferring this app's word-timed field. */
-    private fun read(context: Context, uri: Uri): String? =
-        sidecar(uri.path.takeIf { uri.scheme == "file" })
-            ?: open(context, uri)?.use { fromBytes(it.readAtMost(MAX_TAG_BYTES)) }
+    private fun read(context: Context, uri: Uri): String? {
+        sidecar(uri.path.takeIf { uri.scheme == "file" })?.let { return it }
+        openSeekableReader(context, uri)?.let { reader ->
+            return try {
+                fromReader(reader)
+            } finally {
+                runCatching { reader.close() }
+            }
+        }
+        return open(context, uri)?.use { fromBytes(it.readAtMost(MAX_TAG_BYTES)) }
+    }
 
     /**
      * The `lyrics.lrc` written next to the offline package playlist at [path].
@@ -136,15 +149,336 @@ object EmbeddedLyrics {
      * just produced, without a device or a `Context` in the way — the round
      * trip is the only thing that proves a reader and a writer agree.
      */
+    /**
+     * Seek-backed reader for local `file://` and `content://` tracks: skips audio payloads
+     * (`mdat`, Matroska `Cluster`, FLAC frames) so metadata stored past 8 MB is still found
+     * without buffering large audio files in RAM.
+     */
+    internal fun fromReader(reader: EmbeddedArt.Reader): String? {
+        val total = reader.size
+        if (total < 12L) return null
+        val probe = readExact(reader, 0L, minOf(16L, total).toInt()) ?: return null
+        val found = when {
+            probe.startsWith(FLAC_MAGIC) -> flacSeekable(reader)
+            probe.startsWith(MATROSKA_MAGIC) -> matroskaSeekable(reader)
+            probe.isMp4() -> mp4Seekable(reader)
+            probe.startsWith(OGG_MAGIC) -> oggSeekable(reader)
+            probe.startsWith(ID3_MAGIC) -> id3Seekable(reader)
+            else -> null
+        }
+        return found?.takeIf { it.isNotBlank() }
+    }
+
     internal fun fromBytes(head: ByteArray): String? {
         val found = when {
             head.startsWith(FLAC_MAGIC) -> flac(head)
             head.startsWith(MATROSKA_MAGIC) -> matroska(head)
             head.isMp4() -> mp4(head)
+            head.startsWith(OGG_MAGIC) -> ogg(head)
             head.startsWith(ID3_MAGIC) -> id3(head)
             else -> null
         }
         return found?.takeIf { it.isNotBlank() }
+    }
+
+    private fun openSeekableReader(context: Context, uri: Uri): EmbeddedArt.Reader? {
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File)?.takeIf { it.isFile && it.canRead() } ?: return null
+            return runCatching {
+                val raf = RandomAccessFile(file, "r")
+                object : EmbeddedArt.Reader {
+                    override val size: Long = file.length()
+                    override fun read(offset: Long, length: Int): ByteArray {
+                        if (offset < 0L || length <= 0 || offset >= size) return ByteArray(0)
+                        val want = minOf(length.toLong(), size - offset).toInt()
+                        val buf = ByteArray(want)
+                        raf.seek(offset)
+                        var filled = 0
+                        while (filled < want) {
+                            val n = raf.read(buf, filled, want - filled)
+                            if (n <= 0) break
+                            filled += n
+                        }
+                        return if (filled == want) buf else buf.copyOf(filled)
+                    }
+                    override fun close() { runCatching { raf.close() } }
+                }
+            }.getOrNull()
+        }
+        var pfd: ParcelFileDescriptor? = null
+        var fis: FileInputStream? = null
+        return try {
+            pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+            fis = FileInputStream(pfd.fileDescriptor)
+            val channel = fis.channel
+            val sz = runCatching { channel.size() }.getOrDefault(-1L)
+            if (sz <= 0L) {
+                runCatching { fis.close() }
+                runCatching { pfd.close() }
+                return null
+            }
+            val ownedPfd = pfd
+            val ownedFis = fis
+            object : EmbeddedArt.Reader {
+                override val size: Long = sz
+                override fun read(offset: Long, length: Int): ByteArray {
+                    if (offset < 0L || length <= 0 || offset >= size) return ByteArray(0)
+                    val want = minOf(length.toLong(), size - offset).toInt()
+                    val buf = ByteBuffer.allocate(want)
+                    var pos = offset
+                    while (buf.hasRemaining()) {
+                        val n = channel.read(buf, pos)
+                        if (n <= 0) break
+                        pos += n
+                    }
+                    val filled = buf.position()
+                    if (filled <= 0) return ByteArray(0)
+                    return if (filled == want) buf.array() else buf.array().copyOf(filled)
+                }
+                override fun close() {
+                    runCatching { ownedFis.close() }
+                    runCatching { ownedPfd.close() }
+                }
+            }
+        } catch (_: Throwable) {
+            runCatching { fis?.close() }
+            runCatching { pfd?.close() }
+            null
+        }
+    }
+
+    private fun readExact(reader: EmbeddedArt.Reader, offset: Long, length: Int): ByteArray? {
+        if (length <= 0 || offset < 0L || offset + length > reader.size) return null
+        val bytes = reader.read(offset, length)
+        return if (bytes.size == length) bytes else null
+    }
+
+    private fun mp4Seekable(reader: EmbeddedArt.Reader): String? {
+        var pos = 0L
+        var boxCount = 0
+        while (pos + 8L <= reader.size && ++boxCount <= 2_048) {
+            val hdr = readExact(reader, pos, 8) ?: return null
+            val declared = readU32(hdr, 0)
+            var headerLen = 8L
+            var size = declared
+            if (declared == 1L) {
+                val ext = readExact(reader, pos + 8L, 8) ?: return null
+                size = readU64(ext, 0)
+                headerLen = 16L
+            } else if (declared == 0L) {
+                size = reader.size - pos
+            }
+            if (size < headerLen || pos + size > reader.size) return null
+            val type = String(hdr, 4, 4, Charsets.ISO_8859_1)
+            if (type == "moov") {
+                if (size > MAX_TAG_BYTES) return null
+                val moovBytes = readExact(reader, pos, size.toInt()) ?: return null
+                return ilstText(moovBytes, 0, moovBytes.size, freeform = true)
+                    ?: ilstText(moovBytes, 0, moovBytes.size, freeform = false)
+            }
+            pos += size
+        }
+        return null
+    }
+
+    private fun flacSeekable(reader: EmbeddedArt.Reader): String? {
+        var pos = FLAC_MAGIC.size.toLong()
+        var blockCount = 0
+        while (pos + 4L <= reader.size && ++blockCount <= 256) {
+            val hdr = readExact(reader, pos, 4) ?: return null
+            val flags = hdr[0].toInt() and 0xFF
+            val length = ((hdr[1].toInt() and 0xFF) shl 16) or
+                ((hdr[2].toInt() and 0xFF) shl 8) or
+                (hdr[3].toInt() and 0xFF)
+            val start = pos + 4L
+            if (length < 0 || start + length > reader.size) return null
+            if (flags and 0x7F == FLAC_VORBIS_COMMENT) {
+                if (length > MAX_TAG_BYTES) return null
+                val payload = readExact(reader, start, length) ?: return null
+                return vorbisComment(payload, 0, payload.size)
+            }
+            if (flags and 0x80 != 0) return null
+            pos = start + length
+        }
+        return null
+    }
+
+    private fun id3Seekable(reader: EmbeddedArt.Reader): String? {
+        val hdr = readExact(reader, 0L, 10) ?: return null
+        val tagBodySize = syncsafe(hdr, 6)
+        if (tagBodySize <= 0) return null
+        val total = minOf(reader.size, minOf(10L + tagBodySize.toLong(), MAX_TAG_BYTES.toLong())).toInt()
+        val buf = readExact(reader, 0L, total) ?: return null
+        return id3(buf)
+    }
+
+    private fun matroskaSeekable(reader: EmbeddedArt.Reader): String? {
+        val ebmlId = readReaderElementId(reader, 0L) ?: return null
+        if (ebmlId.value != ID_EBML) return null
+        val ebmlSize = readReaderVintSize(reader, ebmlId.width.toLong()) ?: return null
+        if (ebmlSize.isUnknown) return null
+        val segStart = ebmlId.width.toLong() + ebmlSize.width.toLong() + ebmlSize.value
+        val segId = readReaderElementId(reader, segStart) ?: return null
+        if (segId.value != ID_SEGMENT) return null
+        val segSize = readReaderVintSize(reader, segStart + segId.width) ?: return null
+        val segContentStart = segStart + segId.width + segSize.width
+        val segEnd = if (segSize.isUnknown) reader.size else minOf(reader.size, segContentStart + segSize.value)
+
+        var pos = segContentStart
+        var count = 0
+        var plain: String? = null
+        while (pos < segEnd && ++count <= 65_536) {
+            val id = readReaderElementId(reader, pos) ?: break
+            val sz = readReaderVintSize(reader, pos + id.width) ?: break
+            if (sz.isUnknown) {
+                // Live-remux WebM streams can carry an unknown-size Cluster with Tags appended at
+                // EOF (e.g. WebmTagger fallback). Tail-scan up to 1 MB at EOF so offline lyrics work.
+                val tailLen = minOf(segEnd - pos, MATROSKA_UNKNOWN_CLUSTER_TAIL_BYTES).toInt()
+                if (tailLen > 0) {
+                    val tail = readExact(reader, segEnd - tailLen, tailLen)
+                    if (tail != null) {
+                        val word = matroskaFindTag(tail, WORD_LYRICS_FIELD)
+                        if (word != null) return word
+                        if (plain == null) plain = matroskaFindTag(tail, "LYRICS")
+                    }
+                }
+                break
+            }
+            val contentStart = pos + id.width + sz.width
+            val elemEnd = contentStart + sz.value
+            if (elemEnd > segEnd) break
+            if (id.value == ID_TAGS && sz.value in 1L..MAX_TAG_BYTES.toLong()) {
+                val payload = readExact(reader, contentStart, sz.value.toInt())
+                if (payload != null) {
+                    val word = matroskaFindTag(payload, WORD_LYRICS_FIELD)
+                    if (word != null) return word
+                    if (plain == null) plain = matroskaFindTag(payload, "LYRICS")
+                }
+            }
+            pos = elemEnd
+        }
+        return plain
+    }
+
+    private fun oggSeekable(reader: EmbeddedArt.Reader): String? {
+        val commentPacket = extractOggCommentPacket(reader) ?: return null
+        return parseOggCommentPacket(commentPacket)
+    }
+
+    private fun ogg(bytes: ByteArray): String? {
+        val memReader = object : EmbeddedArt.Reader {
+            override val size: Long = bytes.size.toLong()
+            override fun read(offset: Long, length: Int): ByteArray {
+                if (offset < 0L || length <= 0 || offset >= size) return ByteArray(0)
+                val end = minOf(bytes.size, offset.toInt() + length)
+                return bytes.copyOfRange(offset.toInt(), end)
+            }
+            override fun close() = Unit
+        }
+        return oggSeekable(memReader)
+    }
+
+    /** Assembles the 2nd logical Ogg packet (Vorbis `\x03vorbis` or Opus `OpusTags`) across pages. */
+    private fun extractOggCommentPacket(reader: EmbeddedArt.Reader): ByteArray? {
+        var pos = 0L
+        var packetIndex = 0
+        val commentBuf = ByteArrayOutputStream()
+        var collecting = false
+        var pageCount = 0
+        while (pos + 27L <= reader.size && ++pageCount <= 512) {
+            val hdr = readExact(reader, pos, 27) ?: return null
+            if (!hdr.startsWith(OGG_MAGIC)) return null
+            val segCount = hdr[26].toInt() and 0xFF
+            if (segCount == 0) {
+                pos += 27L
+                continue
+            }
+            val lacing = readExact(reader, pos + 27L, segCount) ?: return null
+            var payloadOff = pos + 27L + segCount
+            var pageBytes = 0L
+            for (b in lacing) pageBytes += (b.toInt() and 0xFF)
+            if (payloadOff + pageBytes > reader.size) return null
+
+            var segCursor = payloadOff
+            for (i in 0 until segCount) {
+                val segLen = lacing[i].toInt() and 0xFF
+                if (packetIndex == 1) {
+                    collecting = true
+                    if (segLen > 0) {
+                        if (commentBuf.size() + segLen > MAX_TAG_BYTES) return null
+                        val chunk = readExact(reader, segCursor, segLen) ?: return null
+                        commentBuf.write(chunk)
+                    }
+                }
+                segCursor += segLen
+                if (segLen < 255) {
+                    if (collecting) return commentBuf.toByteArray()
+                    packetIndex++
+                    if (packetIndex > 1) return null
+                }
+            }
+            pos = payloadOff + pageBytes
+        }
+        return if (collecting && commentBuf.size() > 0) commentBuf.toByteArray() else null
+    }
+
+    private fun parseOggCommentPacket(packet: ByteArray): String? = when {
+        packet.size > 7 && packet[0] == 3.toByte() &&
+            String(packet, 1, 6, Charsets.US_ASCII) == "vorbis" ->
+            vorbisComment(packet, 7, packet.size)
+        packet.size > 8 && String(packet, 0, 8, Charsets.US_ASCII) == "OpusTags" ->
+            vorbisComment(packet, 8, packet.size)
+        else -> null
+    }
+
+    private data class ReaderVint(val value: Long, val width: Int, val isUnknown: Boolean = false)
+
+    private fun readReaderElementId(reader: EmbeddedArt.Reader, offset: Long): ReaderVint? {
+        val b0 = readExact(reader, offset, 1)?.get(0)?.toInt()?.and(0xFF) ?: return null
+        var width = 1
+        var mask = 0x80
+        while (mask != 0 && (b0 and mask) == 0) {
+            mask = mask shr 1
+            width++
+        }
+        if (mask == 0 || width > 4) return null
+        val bytes = if (width == 1) byteArrayOf(b0.toByte()) else readExact(reader, offset, width) ?: return null
+        var value = b0.toLong()
+        for (i in 1 until width) value = (value shl 8) or (bytes[i].toLong() and 0xFF)
+        return ReaderVint(value, width)
+    }
+
+    private fun readReaderVintSize(reader: EmbeddedArt.Reader, offset: Long): ReaderVint? {
+        val b0 = readExact(reader, offset, 1)?.get(0)?.toInt()?.and(0xFF) ?: return null
+        var width = 1
+        var mask = 0x80
+        while (mask != 0 && (b0 and mask) == 0) {
+            mask = mask shr 1
+            width++
+        }
+        if (mask == 0 || width > 8) return null
+        val bytes = if (width == 1) byteArrayOf(b0.toByte()) else readExact(reader, offset, width) ?: return null
+        var value = (b0 and (mask - 1)).toLong()
+        for (i in 1 until width) value = (value shl 8) or (bytes[i].toLong() and 0xFF)
+        val maxVal = (1L shl (7 * width)) - 1L
+        return ReaderVint(value, width, value == maxVal)
+    }
+
+    private fun matroskaFindTag(bytes: ByteArray, name: String): String? {
+        val needle = name.toByteArray(Charsets.US_ASCII)
+        var from = 0
+        while (true) {
+            val at = bytes.indexOf(needle, from, bytes.size) ?: return null
+            from = at + needle.size
+            if (at < 3 || bytes[at - 3] != ID_TAGNAME[0] || bytes[at - 2] != ID_TAGNAME[1]) continue
+            if ((bytes[at - 1].toInt() and 0x7F) != needle.size) continue
+            val string = bytes.indexOf(ID_TAGSTRING, from, bytes.size) ?: continue
+            val size = readVint(bytes, string + 2) ?: continue
+            val valueAt = string + 2 + size.width
+            if (size.value <= 0 || valueAt + size.value > bytes.size) continue
+            val value = String(bytes, valueAt, size.value.toInt(), Charsets.UTF_8)
+            if (value.isNotBlank()) return value
+        }
     }
 
     private fun open(context: Context, uri: Uri): InputStream? =
@@ -287,10 +621,10 @@ object EmbeddedLyrics {
             pos += length
             val name = entry.substringBefore('=').uppercase()
             val value = entry.substringAfter('=', "")
-            // This app's own field wins outright; the standard one is held in
-            // case it turns out to be the only one there.
+            // This app's own field wins outright; standard LYRICS beats UNSYNCEDLYRICS.
             if (name == WORD_LYRICS_FIELD && value.isNotBlank()) return value
-            if (name == "LYRICS" && plain == null && value.isNotBlank()) plain = value
+            if (name == "LYRICS" && value.isNotBlank()) plain = value
+            if (name == "UNSYNCEDLYRICS" && plain == null && value.isNotBlank()) plain = value
         }
         return plain
     }
@@ -484,7 +818,12 @@ object EmbeddedLyrics {
     }
 
     private const val FLAC_VORBIS_COMMENT = 4
+    private const val MATROSKA_UNKNOWN_CLUSTER_TAIL_BYTES = 1L * 1024 * 1024
+    private const val ID_EBML = 0x1A45DFA3L
+    private const val ID_SEGMENT = 0x18538067L
+    private const val ID_TAGS = 0x1254C367L
     private val FLAC_MAGIC = "fLaC".toByteArray(Charsets.US_ASCII)
+    private val OGG_MAGIC = "OggS".toByteArray(Charsets.US_ASCII)
     private val ID3_MAGIC = "ID3".toByteArray(Charsets.US_ASCII)
     private val LRC_ID_TAG = Regex("""\[[A-Za-z#]+:[^\]]*]""")
     private val MATROSKA_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())

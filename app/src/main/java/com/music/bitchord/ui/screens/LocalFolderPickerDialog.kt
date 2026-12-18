@@ -1,7 +1,9 @@
 package com.music.bitchord.ui.screens
 
 import android.content.Intent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -62,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,6 +100,12 @@ import java.util.Locale
  * adapts to Portrait phones (`360×800dp`), DAP Landscape (`560–720×360dp`),
  * 720p Car Head-Units (`640×360dp`, `853×480dp`, `1280×720dp`), and Tablets.
  */
+private data class PickerStorageEnv(
+    val useLegacyBrowser: Boolean = false,
+    val detectedVolumes: List<LocalStorageVolumes.DetectedVolume> = emptyList(),
+    val safAvailable: Boolean = false,
+)
+
 @Composable
 internal fun LocalFolderPickerDialog(
     initialMode: LocalMusicScanMode,
@@ -108,13 +117,17 @@ internal fun LocalFolderPickerDialog(
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val legacySetting by AppSettings.localLegacyScanMode.collectAsStateWithLifecycle()
-    val useLegacyBrowser = remember(legacySetting) {
-        LocalStorageVolumes.shouldUseLegacyScan(context, legacySetting)
+    val storageEnv by produceState(initialValue = PickerStorageEnv(), legacySetting) {
+        value = withContext(Dispatchers.IO) {
+            val useLegacy = LocalStorageVolumes.shouldUseLegacyScan(context, legacySetting)
+            val volumes = LocalStorageVolumes.detectVolumes(context).filter { it.isReadable }
+            val saf = LocalStorageVolumes.isSafFolderPickerAvailable(context)
+            PickerStorageEnv(useLegacyBrowser = useLegacy, detectedVolumes = volumes, safAvailable = saf)
+        }
     }
-    val detectedVolumes = remember(useLegacyBrowser) {
-        LocalStorageVolumes.detectVolumes(context).filter { it.isReadable }
-    }
-    val safAvailable = remember { LocalStorageVolumes.isSafFolderPickerAvailable(context) }
+    val useLegacyBrowser = storageEnv.useLegacyBrowser
+    val detectedVolumes = storageEnv.detectedVolumes
+    val safAvailable = storageEnv.safAvailable
 
     var mode by remember {
         mutableStateOf(
@@ -132,7 +145,8 @@ internal fun LocalFolderPickerDialog(
     }
 
     var currentVolumeIndex by remember { mutableStateOf(0) }
-    val activeVolume = detectedVolumes.getOrNull(currentVolumeIndex)
+    val safeVolumeIndex = currentVolumeIndex.coerceIn(0, (detectedVolumes.size - 1).coerceAtLeast(0))
+    val activeVolume = detectedVolumes.getOrNull(safeVolumeIndex)
     var currentDir by remember(activeVolume?.canonicalPath) {
         mutableStateOf(activeVolume?.let { File(it.canonicalPath) })
     }
@@ -144,8 +158,15 @@ internal fun LocalFolderPickerDialog(
         runCatching {
             context.contentResolver.takePersistableUriPermission(
                 treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
+        }.onFailure {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
         }
         val uriStr = treeUri.toString()
         val label = LocalMediaRepository.selectedFolderLabel(uriStr) ?: uriStr
@@ -252,8 +273,7 @@ internal fun LocalFolderPickerDialog(
 
                     Spacer(Modifier.height(10.dp))
 
-                    val toggleDirectory: (File) -> Unit = { dir ->
-                        val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                    val toggleDirectory: (File, String) -> Unit = { dir, canonical ->
                         val existing = activeList.firstOrNull { !it.isTreeUri && it.id.equals(canonical, ignoreCase = true) }
                         if (existing != null) {
                             updateActiveList(activeList - existing)
@@ -290,13 +310,15 @@ internal fun LocalFolderPickerDialog(
 
                     val isAllMode = mode == LocalMusicScanMode.ALL_FOLDERS
                     var excludeExpanded by remember { mutableStateOf(false) }
-                    val selectedPaths = activeList.filter { !it.isTreeUri }
-                        .mapTo(HashSet()) { it.id.lowercase(Locale.ROOT) }
+                    val selectedPaths = remember(activeList) {
+                        activeList.filter { !it.isTreeUri }
+                            .mapTo(HashSet()) { it.id.lowercase(Locale.ROOT) }
+                    }
                     val browser: @Composable (Modifier) -> Unit = { m ->
                         FolderBrowserPane(
                             useLegacyBrowser = useLegacyBrowser,
                             detectedVolumes = detectedVolumes,
-                            currentVolumeIndex = currentVolumeIndex,
+                            currentVolumeIndex = safeVolumeIndex,
                             onSelectVolume = { idx ->
                                 currentVolumeIndex = idx
                                 currentDir = detectedVolumes.getOrNull(idx)?.let { File(it.canonicalPath) }
@@ -402,8 +424,12 @@ internal fun LocalFolderPickerDialog(
                         val canConfirm = mode == LocalMusicScanMode.ALL_FOLDERS || selectedFolders.isNotEmpty()
                         Button(
                             onClick = {
-                                if (removedSafUris.isNotEmpty()) {
-                                    LocalStorageVolumes.releaseSafPermissions(context, removedSafUris)
+                                val toRelease = removedSafUris
+                                if (toRelease.isNotEmpty()) {
+                                    val appContext = context.applicationContext
+                                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                        LocalStorageVolumes.releaseSafPermissions(appContext, toRelease)
+                                    }
                                 }
                                 onConfirm(mode, selectedFolders, excludedFolders)
                             },
@@ -508,15 +534,26 @@ private fun SelectedFoldersPane(
                 )
             }
         } else {
+            val safIds = remember(folders) {
+                folders.filter { it.isTreeUri }.map { it.id }
+            }
+            val safExpiredById by produceState<Map<String, Boolean>>(
+                initialValue = emptyMap(),
+                safIds,
+            ) {
+                value = withContext(Dispatchers.IO) {
+                    safIds.associateWith { id ->
+                        !LocalStorageVolumes.hasPersistedSafPermission(context, id)
+                    }
+                }
+            }
             Column(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 folders.forEach { folder ->
                     key("${folder.isTreeUri}:${folder.id}") {
-                    val expired = remember(folder) {
-                        folder.isTreeUri && !LocalStorageVolumes.hasPersistedSafPermission(context, folder.id)
-                    }
+                    val expired = safExpiredById[folder.id] == true
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -632,6 +669,19 @@ private fun ExcludeFoldersHeader(count: Int, expanded: Boolean, onToggle: () -> 
     }
 }
 
+private data class DirEntry(
+    val file: File,
+    val canonicalPath: String,
+    val canonicalLower: String,
+)
+
+private data class FolderBrowseSnapshot(
+    val dirPath: String,
+    val currentCanonicalPath: String,
+    val currentCanonicalLower: String,
+    val subdirs: List<DirEntry>,
+)
+
 @Composable
 private fun FolderBrowserPane(
     useLegacyBrowser: Boolean,
@@ -641,7 +691,7 @@ private fun FolderBrowserPane(
     currentDir: File?,
     onNavigate: (File) -> Unit,
     selectedPaths: Set<String>,
-    onToggleDir: (File) -> Unit,
+    onToggleDir: (File, String) -> Unit,
     safAvailable: Boolean,
     onLaunchSaf: () -> Unit,
     internalLabel: String,
@@ -724,6 +774,39 @@ private fun FolderBrowserPane(
 
             Spacer(Modifier.height(6.dp))
 
+            val browseSnapshot by produceState<FolderBrowseSnapshot?>(
+                initialValue = null,
+                currentDir.path,
+            ) {
+                value = null
+                val targetPath = currentDir.path
+                val loaded = withContext(Dispatchers.IO) {
+                    val currentCanonical = runCatching { currentDir.canonicalPath }.getOrDefault(currentDir.absolutePath)
+                    val entries = runCatching {
+                        currentDir.listFiles()
+                            ?.filter {
+                                it.isDirectory &&
+                                    !it.name.startsWith(".") &&
+                                    it.name.lowercase(Locale.ROOT) !in LocalMediaRepository.skippedSystemDirs
+                            }
+                            ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+                            ?.map { dir ->
+                                val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                                DirEntry(dir, canonical, canonical.lowercase(Locale.ROOT))
+                            }
+                            .orEmpty()
+                    }.getOrDefault(emptyList())
+                    FolderBrowseSnapshot(
+                        dirPath = targetPath,
+                        currentCanonicalPath = currentCanonical,
+                        currentCanonicalLower = currentCanonical.lowercase(Locale.ROOT),
+                        subdirs = entries,
+                    )
+                }
+                value = loaded
+            }
+            val currentSnapshot = browseSnapshot?.takeIf { it.dirPath == currentDir.path }
+
             val canGoUp = activeVol != null &&
                 currentDir.absolutePath.trimEnd('/') != activeVol.canonicalPath.trimEnd('/') &&
                 currentDir.parentFile != null
@@ -733,13 +816,13 @@ private fun FolderBrowserPane(
                     .clip(RoundedCornerShape(10.dp))
                     .background(scheme.onSurface.copy(alpha = 0.07f))
                     .border(1.dp, scheme.outline.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (canGoUp) {
                     IconButton(
                         onClick = { currentDir.parentFile?.let(onNavigate) },
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
@@ -758,16 +841,18 @@ private fun FolderBrowserPane(
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 )
                 IconButton(
-                    onClick = { onToggleDir(currentDir) },
-                    modifier = Modifier.size(36.dp),
+                    onClick = {
+                        currentSnapshot?.let { onToggleDir(currentDir, it.currentCanonicalPath) }
+                    },
+                    enabled = currentSnapshot != null,
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    val isCurrentSelected = runCatching { currentDir.canonicalPath }
-                        .getOrDefault(currentDir.absolutePath)
-                        .lowercase(Locale.ROOT) in selectedPaths
+                    val isCurrentSelected = currentSnapshot != null &&
+                        currentSnapshot.currentCanonicalLower in selectedPaths
                     Icon(
                         imageVector = if (isCurrentSelected) Icons.Rounded.Check else Icons.Rounded.Add,
                         contentDescription = null,
-                        tint = scheme.onSurface,
+                        tint = if (currentSnapshot != null) scheme.onSurface else scheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -775,38 +860,23 @@ private fun FolderBrowserPane(
 
             Spacer(Modifier.height(4.dp))
 
-            val subdirs = remember(currentDir.path) {
-                runCatching {
-                    currentDir.listFiles()
-                        ?.filter {
-                            it.isDirectory &&
-                                !it.name.startsWith(".") &&
-                                it.name.lowercase(Locale.ROOT) !in LocalMediaRepository.skippedSystemDirs
-                        }
-                        ?.sortedBy { it.name.lowercase(Locale.ROOT) }
-                        .orEmpty()
-                }.getOrDefault(emptyList())
-            }
-
+            val subdirs = currentSnapshot?.subdirs.orEmpty()
             var visibleLimit by remember(currentDir.path) { mutableStateOf(200) }
             Column(modifier = Modifier.fillMaxWidth()) {
-                subdirs.take(visibleLimit).forEach { dir ->
-                  key(dir.path) {
-                    val canonicalLower = remember(dir.path) {
-                        runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath).lowercase(Locale.ROOT)
-                    }
-                    val checked = canonicalLower in selectedPaths
+                subdirs.take(visibleLimit).forEach { entry ->
+                  key(entry.file.path) {
+                    val checked = entry.canonicalLower in selectedPaths
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable { onNavigate(dir) }
+                            .clickable { onNavigate(entry.file) }
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(
                             checked = checked,
-                            onCheckedChange = { onToggleDir(dir) },
+                            onCheckedChange = { onToggleDir(entry.file, entry.canonicalPath) },
                             colors = CheckboxDefaults.colors(
                                 checkedColor = scheme.primary,
                                 checkmarkColor = scheme.onPrimary,
@@ -821,7 +891,7 @@ private fun FolderBrowserPane(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = dir.name,
+                            text = entry.file.name,
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurface,
                             maxLines = 1,
@@ -841,266 +911,5 @@ private fun FolderBrowserPane(
                 }
             }
         }
-    }
-}
-
-/**
- * Side-effects and modal dialogs for Local Music management, extracted from
- * `BitChordApp` to keep `MainActivityKt.BitChordApp` under the 64 KB JVM
- * method bytecode limit.
- */
-internal object LocalMusicDialogRequests {
-    val editTagsTarget = kotlinx.coroutines.flow.MutableStateFlow<com.music.bitchord.data.model.Song?>(null)
-    val artworkTarget = kotlinx.coroutines.flow.MutableStateFlow<com.music.bitchord.ui.components.ArtworkEditRequest?>(null)
-    val playlistCoverTarget = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-    val deleteDeviceTargets = kotlinx.coroutines.flow.MutableStateFlow<List<com.music.bitchord.data.model.Song>>(emptyList())
-    val customizeHubCategories = kotlinx.coroutines.flow.MutableStateFlow(false)
-
-    fun openSongArtwork(song: com.music.bitchord.data.model.Song) {
-        val query = listOfNotNull(
-            song.artist.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) },
-            song.albumName?.takeIf { it.isNotBlank() } ?: song.title.takeIf { it.isNotBlank() },
-        ).joinToString(" ")
-        artworkTarget.value = com.music.bitchord.ui.components.ArtworkEditRequest(
-            songs = listOf(song),
-            title = song.title,
-            subtitle = song.artist,
-            initialQuery = query,
-            currentCoverUrl = song.thumbnailUrl,
-            albumMode = false,
-        )
-    }
-
-    fun openAlbumArtwork(
-        title: String,
-        subtitle: String,
-        songs: List<com.music.bitchord.data.model.Song>,
-        currentCoverUrl: String?,
-    ) {
-        if (songs.isEmpty()) return
-        val artist = subtitle.takeIf { it.isNotBlank() }
-            ?: songs.firstNotNullOfOrNull { it.localAlbumArtist?.takeIf(String::isNotBlank) }
-            ?: songs.firstOrNull()?.artist.orEmpty()
-        val query = listOfNotNull(
-            artist.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) },
-            title.takeIf { it.isNotBlank() },
-        ).joinToString(" ")
-        artworkTarget.value = com.music.bitchord.ui.components.ArtworkEditRequest(
-            songs = songs,
-            title = title,
-            subtitle = artist,
-            initialQuery = query,
-            currentCoverUrl = currentCoverUrl ?: com.music.bitchord.data.LocalArtwork.albumCover(songs),
-            albumMode = true,
-        )
-    }
-}
-
-@Composable
-internal fun LocalMusicEffectsAndDialogs(
-    viewModel: MainViewModel,
-    topDetailBrowseId: String?,
-    showFolderPicker: Boolean,
-    showClearConfirm: Boolean,
-    onDismissFolderPicker: () -> Unit,
-    onDismissClearConfirm: () -> Unit,
-    onRequestStorageForScan: (LocalMusicScanMode, List<LocalScanFolder>, List<LocalScanFolder>) -> Unit,
-    onSongsDeleted: (List<com.music.bitchord.data.model.Song>) -> Unit = {},
-    onArtworkUpdated: (List<com.music.bitchord.data.model.Song>) -> Unit = {},
-    onNotice: (String) -> Unit = {},
-) {
-    val context = LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val scheme = MaterialTheme.colorScheme
-    val localMusicFolderUri by AppSettings.localMusicFolderUri.collectAsStateWithLifecycle()
-    val localMusicScanMode by AppSettings.localMusicScanMode.collectAsStateWithLifecycle()
-    val localMusicFolders by AppSettings.localMusicFolders.collectAsStateWithLifecycle()
-    val localMusicExcludedFolders by AppSettings.localMusicExcludedFolders.collectAsStateWithLifecycle()
-    val localLegacyScanMode by AppSettings.localLegacyScanMode.collectAsStateWithLifecycle()
-    val localMusicMinDurationSec by AppSettings.localMusicMinDurationSec.collectAsStateWithLifecycle()
-    val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
-    val localMusicRespectNomedia by AppSettings.localMusicRespectNomedia.collectAsStateWithLifecycle()
-    val editTagsTarget by LocalMusicDialogRequests.editTagsTarget.collectAsStateWithLifecycle()
-    val artworkTarget by LocalMusicDialogRequests.artworkTarget.collectAsStateWithLifecycle()
-    val playlistCoverTarget by LocalMusicDialogRequests.playlistCoverTarget.collectAsStateWithLifecycle()
-    val deleteDeviceTargets by LocalMusicDialogRequests.deleteDeviceTargets.collectAsStateWithLifecycle()
-    val showCustomizeHub by LocalMusicDialogRequests.customizeHubCategories.collectAsStateWithLifecycle()
-    val localHubHidden by AppSettings.localHubHiddenCategories.collectAsStateWithLifecycle()
-
-    var pendingPlaylistCoverId by remember { mutableStateOf<String?>(null) }
-    fun applyPickedPlaylistCover(uri: android.net.Uri?) {
-        val browseId = pendingPlaylistCoverId
-        pendingPlaylistCoverId = null
-        if (uri == null || browseId == null) return
-        scope.launch {
-            val normalized = com.music.bitchord.data.ArtworkSearchRepository.decodeAndNormalizeJpeg(context, uri)
-            if (normalized == null) {
-                onNotice(context.getString(R.string.artwork_update_failed))
-                return@launch
-            }
-            val newUrl = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.music.bitchord.data.OfflinePlaylists.setCustomCover(context, browseId, normalized)
-            }
-            if (newUrl != null) {
-                viewModel.updateOfflinePlaylistCoverInOpenPages(browseId, newUrl)
-                onNotice(context.getString(R.string.artwork_updated))
-            } else {
-                onNotice(context.getString(R.string.artwork_update_failed))
-            }
-        }
-    }
-    val playlistPhotoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
-        onResult = ::applyPickedPlaylistCover,
-    )
-    val playlistFallbackPicker = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.GetContent(),
-        onResult = ::applyPickedPlaylistCover,
-    )
-    LaunchedEffect(playlistCoverTarget) {
-        val browseId = playlistCoverTarget ?: return@LaunchedEffect
-        LocalMusicDialogRequests.playlistCoverTarget.value = null
-        pendingPlaylistCoverId = browseId
-        runCatching {
-            playlistPhotoPicker.launch(
-                androidx.activity.result.PickVisualMediaRequest(
-                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
-                ),
-            )
-        }.onFailure {
-            runCatching { playlistFallbackPicker.launch("image/*") }.onFailure {
-                pendingPlaylistCoverId = null
-                onNotice(context.getString(R.string.artwork_update_failed))
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        LocalStorageVolumes.volumeChanges(context).collect {
-            kotlinx.coroutines.delay(1_000)
-            viewModel.refreshLocalLibraryIfConfigured()
-        }
-    }
-    LaunchedEffect(Unit) {
-        com.music.bitchord.data.LocalLibraryIndex.scanCompletions.collect { result ->
-            val msg = when {
-                result.added == 0 && result.removed == 0 ->
-                    context.getString(R.string.local_scan_up_to_date, result.total)
-                result.added > 0 && result.removed == 0 ->
-                    context.getString(R.string.local_scan_added, result.added, result.total)
-                result.added == 0 && result.removed > 0 ->
-                    context.getString(R.string.local_scan_removed, result.removed, result.total)
-                else ->
-                    context.getString(R.string.local_scan_updated, result.added, result.removed, result.total)
-            }
-            onNotice(msg)
-        }
-    }
-    LaunchedEffect(
-        localMusicFolderUri,
-        localMusicScanMode,
-        localMusicFolders,
-        localMusicExcludedFolders,
-        localLegacyScanMode,
-        localMusicMinDurationSec,
-        filterNonMusicAudio,
-        localMusicRespectNomedia,
-    ) {
-        if (localMusicScanMode != LocalMusicScanMode.NOT_CONFIGURED) {
-            viewModel.refreshLocalLibraryIfConfigured()
-        }
-        if (topDetailBrowseId == "local:all" || LocalGroups.folderOf(topDetailBrowseId) == "local:all") {
-            viewModel.reloadLocalDetail(topDetailBrowseId!!)
-        }
-    }
-    LaunchedEffect(topDetailBrowseId) {
-        if (topDetailBrowseId == "local:all" && localMusicScanMode != LocalMusicScanMode.NOT_CONFIGURED) {
-            viewModel.refreshLocalLibraryIfConfigured()
-        }
-    }
-    if (showFolderPicker) {
-        LocalFolderPickerDialog(
-            initialMode = localMusicScanMode,
-            initialFolders = localMusicFolders,
-            initialExcludedFolders = localMusicExcludedFolders,
-            onConfirm = { mode, folders, excluded ->
-                onDismissFolderPicker()
-                // Request audio/storage permission immediately for ALL_FOLDERS or any
-                // SPECIFIC_FOLDERS scan when not granted yet so scanning starts right away.
-                val needsPermission = !LocalMediaRepository.hasStoragePermission(context) && (
-                    mode == LocalMusicScanMode.ALL_FOLDERS ||
-                        folders.any { !it.isTreeUri } ||
-                        folders.any { it.isTreeUri }
-                    )
-                if (needsPermission) {
-                    onRequestStorageForScan(mode, folders, excluded)
-                } else {
-                    viewModel.startLocalScanFolders(mode, folders, excluded)
-                }
-            },
-            onDismiss = onDismissFolderPicker,
-        )
-    }
-    if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = onDismissClearConfirm,
-            containerColor = scheme.surface,
-            titleContentColor = scheme.onSurface,
-            textContentColor = scheme.onSurfaceVariant,
-            tonalElevation = 0.dp,
-            title = { Text(stringResource(R.string.local_clear_library_confirm_title)) },
-            text = { Text(stringResource(R.string.local_clear_library_confirm_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDismissClearConfirm()
-                        viewModel.clearLocalLibrary()
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = AccentRed),
-                ) {
-                    Text(stringResource(R.string.local_clear_library), fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = onDismissClearConfirm,
-                    colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
-                ) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
-    editTagsTarget?.let { target ->
-        com.music.bitchord.ui.components.LocalTagEditorDialog(
-            song = target,
-            onSaved = {},
-            onChangeArtwork = { LocalMusicDialogRequests.openSongArtwork(target) },
-            onDismiss = { LocalMusicDialogRequests.editTagsTarget.value = null },
-        )
-    }
-    artworkTarget?.let { req ->
-        com.music.bitchord.ui.components.ArtworkPickerDialog(
-            request = req,
-            onApplied = { updated ->
-                onArtworkUpdated(updated)
-            },
-            onDismiss = { LocalMusicDialogRequests.artworkTarget.value = null },
-        )
-    }
-    if (deleteDeviceTargets.isNotEmpty()) {
-        com.music.bitchord.ui.components.LocalDeleteFromDeviceDialog(
-            songs = deleteDeviceTargets,
-            onDeleted = onSongsDeleted,
-            onDismiss = { LocalMusicDialogRequests.deleteDeviceTargets.value = emptyList() },
-        )
-    }
-    if (showCustomizeHub) {
-        LocalHubCustomizeDialog(
-            hiddenCategories = localHubHidden,
-            onToggle = { tabName, visible -> AppSettings.setLocalHubCategoryVisible(tabName, visible) },
-            onReset = AppSettings::resetLocalHubCategories,
-            onDismiss = { LocalMusicDialogRequests.customizeHubCategories.value = false },
-        )
     }
 }

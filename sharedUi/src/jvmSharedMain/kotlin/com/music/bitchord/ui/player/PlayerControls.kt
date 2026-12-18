@@ -374,11 +374,13 @@ internal fun PlaybackQualityLabel(
     // should keep saying "loading" through that stretch rather than going
     // blank only to possibly say "loading" again a moment later.
     val racingLossless by NerdStats.racingLossless.collectAsStateWithLifecycle()
+    val directFile = song.isDirectFilePlayback
+    val matchingStats = matchingNerdStatsForSong(nerdStats, song.videoId)
     val badge: @Composable (Modifier) -> Unit = { placement -> LosslessOrStats(
         isLoading = isLoading,
-        stillRacing = song.videoId in racingLossless,
-        losslessRequested = effectiveQuality == AudioQuality.LOSSLESS,
-        nerdStats = nerdStats,
+        stillRacing = !directFile && song.videoId in racingLossless,
+        losslessRequested = !directFile && effectiveQuality == AudioQuality.LOSSLESS,
+        nerdStats = matchingStats,
         modifier = placement,
     ) }
     if (reserveSpace) {
@@ -404,6 +406,85 @@ internal fun PlaybackQualityLabel(
 }
 
 /**
+ * Stats for nerds (measured stream info + Automix analysis status) without any
+ * sleeve overlay pill. Renders nothing while [PlayerSettings.showNerdStats] is off.
+ */
+@Composable
+internal fun NerdAndAutomixStats(
+    song: Song,
+    modifier: Modifier = Modifier,
+    reserveSpace: Boolean = false,
+) {
+    val showNerdStats by PlayerSettings.showNerdStats.collectAsStateWithLifecycle()
+    if (!showNerdStats) return
+    val nerdStats by NerdStats.current.collectAsStateWithLifecycle()
+    val matchingStats = matchingNerdStatsForSong(nerdStats, song.videoId)
+    val smartFadeOn by PlayerSettings.smartFadeEnabled.collectAsStateWithLifecycle()
+    val smartAnalysis by PlayerSettings.smartAnalysis.collectAsStateWithLifecycle()
+    val automixDetail by PlayerSettings.automixDetail.collectAsStateWithLifecycle()
+    val inParty by remember {
+        PlayerPlatform.host.party.map { it.inParty }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = PlayerPlatform.host.party.value.inParty)
+    val nerdStyle = MaterialTheme.typography.labelSmall.copy(
+        shadow = Shadow(
+            color = Color.Black.copy(alpha = 0.55f),
+            offset = Offset(0f, 1f),
+            blurRadius = 4f,
+        ),
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier,
+    ) {
+        val stats = matchingStats?.describe()
+        if (stats != null || reserveSpace) {
+            Text(
+                text = stats.orEmpty(),
+                modifier = if (stats == null) Modifier.clearAndSetSemantics {} else Modifier,
+                style = nerdStyle,
+                color = Color.White.copy(alpha = 0.65f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (smartFadeOn) {
+            val summary = when {
+                inParty -> stringResource(Res.string.automix_stopped_in_party)
+                song.isVideoOrigin ->
+                    stringResource(Res.string.automix_not_supported_video)
+                automixDetail != null -> automixDetail!!
+                else -> stringResource(
+                    Res.string.automix_analysis_status,
+                    smartAnalysis.current.localizedLabel(),
+                    smartAnalysis.next.localizedLabel(),
+                )
+            }
+            val measurer = rememberTextMeasurer()
+            val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val overflows = measurer.measure(
+                    summary, nerdStyle, softWrap = false, maxLines = 1, constraints = constraints,
+                ).hasVisualOverflow
+                Text(
+                    text = summary,
+                    style = nerdStyle,
+                    color = Color.White.copy(alpha = 0.5f),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    textAlign = if (overflows) TextAlign.Left else TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (overflows) Modifier.fadingEdges(16.dp, start = { if (rtl) 1f else 0f },
+                            end = { if (rtl) 0f else 1f }) else Modifier,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/**
  * Stats for nerds, on the foot of the sleeve: the measured stream, and under
  * it what Automix's analysis is doing. Nothing at all while the setting is off.
  */
@@ -414,72 +495,15 @@ internal fun SleeveNerdStats(
     reserveSpace: Boolean = false,
     bestPart: @Composable () -> Unit = {},
 ) {
-    val showNerdStats by PlayerSettings.showNerdStats.collectAsStateWithLifecycle()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier,
     ) {
-        if (showNerdStats) {
-            val nerdStats by NerdStats.current.collectAsStateWithLifecycle()
-            val smartFadeOn by PlayerSettings.smartFadeEnabled.collectAsStateWithLifecycle()
-            val smartAnalysis by PlayerSettings.smartAnalysis.collectAsStateWithLifecycle()
-            val automixDetail by PlayerSettings.automixDetail.collectAsStateWithLifecycle()
-            val inParty by remember {
-                PlayerPlatform.host.party.map { it.inParty }.distinctUntilChanged()
-            }.collectAsStateWithLifecycle(initialValue = PlayerPlatform.host.party.value.inParty)
-            val nerdStyle = MaterialTheme.typography.labelSmall.copy(
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.55f),
-                    offset = Offset(0f, 1f),
-                    blurRadius = 4f,
-                ),
-            )
-            val stats = nerdStats?.describe()
-            if (stats != null || reserveSpace) {
-                Text(
-                    text = stats.orEmpty(),
-                    modifier = if (stats == null) Modifier.clearAndSetSemantics {} else Modifier,
-                    style = nerdStyle,
-                    color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (smartFadeOn) {
-                val summary = when {
-                    inParty -> stringResource(Res.string.automix_stopped_in_party)
-                    song.isVideoOrigin ->
-                        stringResource(Res.string.automix_not_supported_video)
-                    automixDetail != null -> automixDetail!!
-                    else -> stringResource(
-                        Res.string.automix_analysis_status,
-                        smartAnalysis.current.localizedLabel(),
-                        smartAnalysis.next.localizedLabel(),
-                    )
-                }
-                val measurer = rememberTextMeasurer()
-                val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    val overflows = measurer.measure(
-                        summary, nerdStyle, softWrap = false, maxLines = 1, constraints = constraints,
-                    ).hasVisualOverflow
-                    Text(
-                        text = summary,
-                        style = nerdStyle,
-                        color = Color.White.copy(alpha = 0.5f),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Clip,
-                        textAlign = if (overflows) TextAlign.Left else TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().then(
-                            if (overflows) Modifier.fadingEdges(16.dp, start = { if (rtl) 1f else 0f },
-                                end = { if (rtl) 0f else 1f }) else Modifier,
-                        ),
-                    )
-                }
-            }
-        }
+        NerdAndAutomixStats(
+            song = song,
+            modifier = Modifier.fillMaxWidth(),
+            reserveSpace = reserveSpace,
+        )
         bestPart()
     }
 }
@@ -1938,6 +1962,23 @@ internal fun formatTime(ms: Long): String {
  * the same thing at different resolutions, both read off the stream being
  * decoded rather than off what a source offered to send.
  */
+internal fun matchingNerdStatsForSong(
+    stats: NerdStats.Snapshot?,
+    songVideoId: String,
+): NerdStats.Snapshot? = stats?.takeIf { it.mediaId == null || it.mediaId == songVideoId }
+
+internal fun shouldShowUpgradingQualityBadge(
+    isDirectFilePlayback: Boolean,
+    isLoading: Boolean,
+    stillRacing: Boolean,
+    losslessRequested: Boolean,
+    nerdStats: NerdStats.Snapshot?,
+): Boolean {
+    if (isDirectFilePlayback) return false
+    return (stillRacing && nerdStats?.isLossless != true) ||
+        (isLoading && losslessRequested && nerdStats == null)
+}
+
 @Composable
 private fun LosslessOrStats(
     isLoading: Boolean,
@@ -1968,8 +2009,13 @@ private fun LosslessOrStats(
         // [nerdStats] exists there is something measured to show instead, so
         // only a genuinely unmeasured track — or a real race via
         // [stillRacing] — earns this label.
-        (stillRacing && nerdStats?.isLossless != true) ||
-            (isLoading && losslessRequested && nerdStats == null) -> LosslessLabel(
+        shouldShowUpgradingQualityBadge(
+            isDirectFilePlayback = false,
+            isLoading = isLoading,
+            stillRacing = stillRacing,
+            losslessRequested = losslessRequested,
+            nerdStats = nerdStats,
+        ) -> LosslessLabel(
             text = stringResource(Res.string.upgrading_quality),
             iconPainter = painterResource(Res.drawable.ic_lossless),
             // Breathes for as long as the search runs: a wait, not a result,

@@ -19,6 +19,7 @@ import androidx.media3.extractor.SeekPoint
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.metadata.id3.Id3Decoder
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
+import com.music.bitchord.playback.aiff.AiffExtractor
 import java.io.EOFException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,9 +30,10 @@ import java.nio.ByteOrder
  */
 @UnstableApi
 class DsdExtractorsFactory(private val delegate: ExtractorsFactory = DefaultExtractorsFactory()) : ExtractorsFactory {
-    override fun createExtractors(): Array<Extractor> = arrayOf(DsdExtractor(), *delegate.createExtractors())
+    override fun createExtractors(): Array<Extractor> =
+        arrayOf(DsdExtractor(), AiffExtractor(), *delegate.createExtractors())
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        arrayOf(DsdExtractor(), *delegate.createExtractors(uri, responseHeaders))
+        arrayOf(DsdExtractor(), AiffExtractor(), *delegate.createExtractors(uri, responseHeaders))
 }
 
 /**

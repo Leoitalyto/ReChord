@@ -35,6 +35,7 @@ object WearBridge {
         scope: CoroutineScope,
         localPlayer: () -> ExoPlayer?,
         onChanged: () -> Unit,
+        onStationPivot: () -> Unit = {},
     ): RemoteSpeaker = NoSpeaker
 
     fun releaseSpeaker() = Unit

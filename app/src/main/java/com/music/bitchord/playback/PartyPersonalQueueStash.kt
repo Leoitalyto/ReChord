@@ -51,11 +51,9 @@ object PartyPersonalQueueStash {
             }
             return false
         }
-        val songs = (0 until player.mediaItemCount).mapNotNull { idx ->
-            player.getMediaItemAt(idx).toSong().takeUnless { it.isDeviceFile() }
-        }
+        val rawSongs = List(player.mediaItemCount) { idx -> player.getMediaItemAt(idx).toSong() }
+        val (songs, safeIndex) = filterStashableSongs(rawSongs, player.currentMediaItemIndex)
         if (songs.isEmpty()) return false
-        val safeIndex = player.currentMediaItemIndex.coerceIn(0, songs.size - 1)
         stash(
             songs = songs,
             index = safeIndex,
@@ -63,6 +61,20 @@ object PartyPersonalQueueStash {
             wasPlaying = player.playWhenReady,
         )
         return true
+    }
+
+    internal fun filterStashableSongs(rawSongs: List<Song>, currentIndex: Int): Pair<List<Song>, Int> {
+        val songs = ArrayList<Song>(rawSongs.size)
+        var mappedIndex = -1
+        for (idx in rawSongs.indices) {
+            val song = rawSongs[idx]
+            if (song.isDeviceFile()) continue
+            if (idx >= currentIndex && mappedIndex < 0) mappedIndex = songs.size
+            songs.add(song)
+        }
+        if (songs.isEmpty()) return emptyList<Song>() to 0
+        val safeIndex = (if (mappedIndex >= 0) mappedIndex else songs.lastIndex).coerceIn(0, songs.lastIndex)
+        return songs to safeIndex
     }
 
     fun stash(songs: List<Song>, index: Int, positionMs: Long, wasPlaying: Boolean) {
@@ -126,8 +138,15 @@ object PartyPersonalQueueStash {
         val path: String? = null,
         val duration: String? = null,
         val album: String? = null,
+        val artistId: String? = null,
+        val albumId: String? = null,
+        val setVideoId: String? = null,
         val explicit: Boolean? = null,
         val video: Boolean = false,
+        val videoOrigin: Boolean? = null,
+        val sourceQuality: String? = null,
+        val sourceHiRes: Boolean = false,
+        val downloadFormat: String? = null,
         val radio: String? = null,
         val source: String? = null,
         val sourceType: String? = null,
@@ -144,9 +163,15 @@ object PartyPersonalQueueStash {
                 artist = artist,
                 thumbnailUrl = artwork,
                 durationText = duration,
+                artistId = artistId,
+                albumId = albumId,
                 albumName = album,
+                setVideoId = setVideoId,
                 isExplicit = explicit,
                 isVideo = video,
+                isVideoOrigin = videoOrigin ?: video,
+                sourceQuality = sourceQuality,
+                sourceHiRes = sourceHiRes,
                 queueTier = resolvedTier,
                 queueEntryId = entryId,
                 radioName = radio,
@@ -156,6 +181,7 @@ object PartyPersonalQueueStash {
                 },
                 playbackSourceId = sourceId,
                 localUri = local,
+                downloadFormat = downloadFormat,
                 localPath = path,
                 clipStartMs = clipStartMs,
                 clipEndMs = clipEndMs,
@@ -175,8 +201,15 @@ object PartyPersonalQueueStash {
                 path = song.localPath,
                 duration = song.durationText,
                 album = song.albumName,
+                artistId = song.artistId,
+                albumId = song.albumId,
+                setVideoId = song.setVideoId,
                 explicit = song.isExplicit,
                 video = song.isVideo,
+                videoOrigin = song.isVideoOrigin,
+                sourceQuality = song.sourceQuality,
+                sourceHiRes = song.sourceHiRes,
+                downloadFormat = song.downloadFormat,
                 radio = song.radioName,
                 source = song.playbackSource,
                 sourceType = song.playbackSourceType?.name,

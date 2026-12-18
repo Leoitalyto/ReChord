@@ -1542,6 +1542,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">מילים אינטראקטיביות</string>
     <string name="poster_interactive_lyrics_subtitle">הצג מילים מונפשות עשירות במסך Poster</string>
+    <string name="poster_animated_artwork">עטיפה מונפשת</string>
+    <string name="poster_animated_artwork_subtitle">הפעל עטיפות מונפשות ו-Spotify Canvas בתוך עטיפת Poster</string>
     <string name="find_a_playlist">חיפוש פלייליסט</string>
     <string name="no_playlists_match">אין פלייליסטים שתואמים ל־“%1$s”</string>
     <string name="hide_lyrics_preview">הסתרת מילות השיר</string>
@@ -1640,6 +1642,10 @@
     <string name="spatial_audio_on_subtitle">שמע מרחבי פועל</string>
     <string name="auto_romanize_lyrics">רומניזציה אוטומטית של מילים</string>
     <string name="auto_romanize_lyrics_subtitle">הצג באופן אוטומטי הגייה באותיות לטיניות עבור מילים שאינן באלפבית לטיני</string>
+    <string name="auto_translate_lyrics">תרגם מילים אוטומטית</string>
+    <string name="auto_translate_lyrics_subtitle">תרגם אוטומטית מילים בשפה זרה בעת הטעינה</string>
+    <string name="swap_translated_lyrics">החלף מיקום מילים מתורגמות</string>
+    <string name="swap_translated_lyrics_subtitle">הצג מילים מתורגמות או ברומניזציה כטקסט הראשי ואת המקור מתחת</string>
     <string name="local_setup_title">סרוק את המוזיקה המקומית שלך</string>
     <string name="local_setup_subtitle">בחר אם לסרוק את כל תיקיות האודיו או לבחור תיקיות מסוימות.</string>
     <string name="local_search_all_folders">חפש בכל התיקיות</string>
@@ -1736,6 +1742,13 @@
     <string name="sort_duration">משך</string>
     <string name="sort_sample_rate_label">קצב דגימה</string>
     <string name="sort_track_count">מספר רצועות</string>
+    <string name="sort_folder_path">נתיב תיקייה</string>
+    <string name="sort_file_size">גודל קובץ</string>
+    <string name="local_ignore_articles_title">התעלמות ממילות יידוע פותחות</string>
+    <string name="local_ignore_articles_subtitle">אופן הטיפול ב-\"The\", \"A\" ו-\"An\" בעת מיון מוזיקה מקומית</string>
+    <string name="local_ignore_articles_off">כבוי</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">דיסק %1$d</string>
     <string name="local_open_folder">פתח תיקייה</string>
     <string name="export_playlist">ייצא רשימת השמעה (.m3u8)</string>
@@ -1756,7 +1769,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1977,4 +1994,10 @@
     <string name="drive_over_cellular">סנכרון בחבילת גלישה</string>
     <string name="drive_over_cellular_subtitle">כשכבוי, סנכרונים אוטומטיים ממתינים ל-Wi-Fi</string>
     <string name="radio">רדיו</string>
+    <string name="remove_from_queue">הסר מהתור</string>
+    <string name="tape_deck_appearance">מראה הטייפ</string>
+    <string name="tape_deck_whole_reels">סלילים שלמים במצב לרוחב</string>
+    <string name="tape_deck_whole_reels_subtitle">במצב לרוחב, הצגת שני הסלילים במלואם במקום חיתוך בקצוות המסך</string>
+    <string name="tape_deck_reels_level">יישור הסלילים זה לצד זה</string>
+    <string name="tape_deck_reels_level_subtitle">הצבת הסלילים השלמים באותו גובה במקום בדירוג</string>
 </resources>

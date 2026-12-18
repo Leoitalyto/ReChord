@@ -315,19 +315,22 @@ internal fun ArtworkPickerDialog(
                                 .background(scheme.surfaceVariant),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (!request.currentCoverUrl.isNullOrBlank()) {
+                            Icon(
+                                Icons.Rounded.Album,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            val currentModel = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(
+                                request.currentCoverUrl,
+                                com.music.bitchord.data.model.ROW_ART_PX,
+                            )
+                            if (currentModel != null) {
                                 AsyncImage(
-                                    model = request.currentCoverUrl,
+                                    model = currentModel,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Rounded.Album,
-                                    contentDescription = null,
-                                    tint = scheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp),
                                 )
                             }
                         }

@@ -124,6 +124,8 @@ internal class AutoBrowseCatalog(
      */
     private var cachedLiked: Pair<Long, List<Song>>? = null
 
+    @Volatile private var cachedLikedMutationEpoch: Long = -1L
+
     var cachedLikedCookie: String? = null
 
     var cachedLikedPage: YtMusicRepository.SongPage? = null
@@ -185,6 +187,11 @@ internal class AutoBrowseCatalog(
             cachedLikedPage = null
             cachedLiked = null
         }
+        val currentEpoch = com.music.bitchord.data.PlaylistSnapshotCache.mutationEpoch
+        if (cachedLikedMutationEpoch != currentEpoch) {
+            cachedLiked = null
+            cachedLikedPage = null
+        }
         cachedLiked?.let { (at, songs) ->
             if (SystemClock.elapsedRealtime() - at < LIKED_CACHE_TTL_MS && songs.isNotEmpty()) return songs
         }
@@ -212,6 +219,7 @@ internal class AutoBrowseCatalog(
             cachedLikedPage = page
             cachedLiked = SystemClock.elapsedRealtime() to songs
             cachedLikedCookie = cookie
+            cachedLikedMutationEpoch = currentEpoch
             songs.forEach { songCache.put(it.videoId, it) }
             LikeState.seedLiked(songs.mapTo(HashSet()) { it.videoId })
         }
@@ -276,6 +284,10 @@ internal class AutoBrowseCatalog(
         if (cachedPlaylistCookie != null && cachedPlaylistCookie != cookie) {
             cachedPlaylistCards = null
         }
+        val currentEpoch = com.music.bitchord.data.PlaylistSnapshotCache.mutationEpoch
+        if (cachedPlaylistMutationEpoch != currentEpoch) {
+            cachedPlaylistCards = null
+        }
         cachedPlaylistCards?.let { (at, cards) ->
             if (SystemClock.elapsedRealtime() - at < PLAYLISTS_CACHE_TTL_MS && cards.isNotEmpty()) return cards
         }
@@ -283,9 +295,12 @@ internal class AutoBrowseCatalog(
         if (cards.isNotEmpty()) {
             cachedPlaylistCards = SystemClock.elapsedRealtime() to cards
             cachedPlaylistCookie = cookie
+            cachedPlaylistMutationEpoch = currentEpoch
         }
         cards
     }
+
+    @Volatile private var cachedPlaylistMutationEpoch: Long = -1L
 
     fun snapshotRecents(): List<Song> = cachedRecents?.second.orEmpty()
 
@@ -313,10 +328,14 @@ internal class AutoBrowseCatalog(
         cachedQuickPicks?.let { (at, songs) -> songs.isNotEmpty() && isFresh(at, QUICK_PICKS_CACHE_TTL_MS) } ?: false
 
     fun isLikedFresh(): Boolean =
-        snapshotLiked().isNotEmpty() && cachedLiked?.let { (at, _) -> isFresh(at, LIKED_CACHE_TTL_MS) } == true
+        cachedLikedMutationEpoch == com.music.bitchord.data.PlaylistSnapshotCache.mutationEpoch &&
+            snapshotLiked().isNotEmpty() &&
+            cachedLiked?.let { (at, _) -> isFresh(at, LIKED_CACHE_TTL_MS) } == true
 
     fun isPlaylistsFresh(): Boolean =
-        snapshotPlaylistCards().isNotEmpty() && cachedPlaylistCards?.let { (at, _) -> isFresh(at, PLAYLISTS_CACHE_TTL_MS) } == true
+        cachedPlaylistMutationEpoch == com.music.bitchord.data.PlaylistSnapshotCache.mutationEpoch &&
+            snapshotPlaylistCards().isNotEmpty() &&
+            cachedPlaylistCards?.let { (at, _) -> isFresh(at, PLAYLISTS_CACHE_TTL_MS) } == true
 
     fun refreshFolderInBackground(
         session: MediaLibrarySession,

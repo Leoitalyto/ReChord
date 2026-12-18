@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,11 +59,11 @@ import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-/** Personal library actions; none edits the playback queue or enters Undo history. */
-enum class QueueBulkAction { PLAYLIST, DOWNLOAD }
+/** Bulk actions available from the multi-select bar in the queue. */
+enum class QueueBulkAction { PLAYLIST, DOWNLOAD, PLAY_NEXT, ADD_TO_QUEUE }
 
 internal val QueueTracks.rows: List<QueueTrack>
-    get() = history + user + context + autoplay
+    get() = history + user + context + append + autoplay
 
 private val QueueTrack.selectionKey: String
     get() = uniqueEntryId?.let { "entry:$it" } ?: key
@@ -157,7 +159,7 @@ internal fun QueueSelectionBar(
     timeline: List<Song>,
     reduceAnimation: Boolean,
     onAction: suspend (List<Song>, QueueBulkAction) -> Boolean,
-    onRemoveSelected: suspend (List<QueueEntryIdentity>) -> Unit,
+    onRemoveSelected: suspend (List<QueueEntryIdentity>) -> Boolean,
     hazeState: HazeState,
 ) {
     val scope = rememberCoroutineScope()
@@ -194,14 +196,20 @@ internal fun QueueSelectionBar(
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
-            // Capped so the three actions stay grouped on tablets and unfolded foldables.
-            Row(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // Capped so the actions stay grouped on tablets and unfolded foldables.
+            Row(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                BulkActionButton(Icons.AutoMirrored.Rounded.PlaylistPlay, stringResource(Res.string.play_next), enabled) {
+                    run { onAction(songs, QueueBulkAction.PLAY_NEXT) }
+                }
+                BulkActionButton(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(Res.string.add_to_queue), enabled) {
+                    run { onAction(songs, QueueBulkAction.ADD_TO_QUEUE) }
+                }
                 BulkActionButton(BitChordIcons.Plus, stringResource(Res.string.queue_add_to_playlist), enabled) {
                     run { onAction(songs, QueueBulkAction.PLAYLIST) }
                 }
                 BulkActionButton(Icons.Rounded.Delete, stringResource(Res.string.queue_selection_remove), enabled) {
                     val identities = selectedQueueEntryIdentities(selected, timeline)
-                    run { onRemoveSelected(identities); true }
+                    run { onRemoveSelected(identities) }
                 }
                 BulkActionButton(BitChordIcons.Download, stringResource(Res.string.queue_download), enabled) {
                     run { onAction(songs, QueueBulkAction.DOWNLOAD) }
@@ -225,13 +233,13 @@ private fun RowScope.BulkActionButton(icon: ImageVector, label: String, enabled:
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-        // One line on every width and font scale: shrinks a little before it ever ellipsizes.
+        // Up to two compact lines so verbose locales never clip mid-word at large font scales.
         BasicText(
             text = label,
-            style = labelStyle.copy(color = Color.White, textAlign = TextAlign.Center),
-            maxLines = 1,
+            style = labelStyle.copy(color = Color.White, textAlign = TextAlign.Center, lineHeight = 11.sp),
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = labelStyle.fontSize),
+            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp),
         )
     }
 }

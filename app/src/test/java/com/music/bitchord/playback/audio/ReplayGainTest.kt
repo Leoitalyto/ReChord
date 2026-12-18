@@ -126,4 +126,103 @@ class ReplayGainTest {
         ReplayGainStore.register(single)
         assertEquals(-3.5f, ReplayGainStore.infoFor("content://ext/1")?.trackGainDb!!, 0.001f)
     }
+
+    @Test
+    fun untaggedDirectFileAppliesPreampWhileUntaggedOnlineReturnsNull() {
+        val plus = ReplayGainStore.evaluateGain(
+            info = null,
+            mode = ReplayGainMode.TRACK,
+            isAlbumContext = false,
+            preampDb = 6.0f,
+            preventClipping = true,
+            isDirectFile = true,
+        )
+        assertEquals(6.0f, plus?.gainDb!!, 0.001f)
+        assertEquals(ReplayGainStore.GainSource.UNTAGGED_PREAMP, plus.source)
+
+        val minus = ReplayGainStore.evaluateGain(
+            info = null,
+            mode = ReplayGainMode.SMART,
+            isAlbumContext = true,
+            preampDb = -6.0f,
+            preventClipping = true,
+            isDirectFile = true,
+        )
+        assertEquals(-6.0f, minus?.gainDb!!, 0.001f)
+        assertEquals(ReplayGainStore.GainSource.UNTAGGED_PREAMP, minus.source)
+
+        // At 0 dB preamp, untagged direct files remain bit-exact unity (null).
+        assertNull(
+            ReplayGainStore.evaluateGain(
+                info = null,
+                mode = ReplayGainMode.TRACK,
+                isAlbumContext = false,
+                preampDb = 0f,
+                preventClipping = true,
+                isDirectFile = true,
+            ),
+        )
+        // Mode OFF disables untagged preamp too.
+        assertNull(
+            ReplayGainStore.evaluateGain(
+                info = null,
+                mode = ReplayGainMode.OFF,
+                isAlbumContext = false,
+                preampDb = -6.0f,
+                preventClipping = true,
+                isDirectFile = true,
+            ),
+        )
+        // Online streams without tags stay null so YouTube loudness normalization runs.
+        assertNull(
+            ReplayGainStore.evaluateGain(
+                info = null,
+                mode = ReplayGainMode.TRACK,
+                isAlbumContext = false,
+                preampDb = -6.0f,
+                preventClipping = true,
+                isDirectFile = false,
+            ),
+        )
+    }
+
+    @Test
+    fun infoForFallsBackToLocalUriAndRevisionIncrements() {
+        val revBefore = ReplayGainStore.revision.value
+        val libBefore = ReplayGainStore.libraryRevision.value
+        ReplayGainStore.register(
+            mediaId = "cue::container::1",
+            localUri = "content://media/audio/777",
+            info = ReplayGainStore.ReplayGainInfo(trackGainDb = -5.5f, albumGainDb = -3.0f),
+        )
+        assertEquals(revBefore + 1L, ReplayGainStore.revision.value)
+        assertEquals(libBefore, ReplayGainStore.libraryRevision.value)
+
+        // Duplicate registration with identical info must not trigger another revision storm.
+        ReplayGainStore.register(
+            mediaId = "cue::container::1",
+            localUri = "content://media/audio/777",
+            info = ReplayGainStore.ReplayGainInfo(trackGainDb = -5.5f, albumGainDb = -3.0f),
+        )
+        assertEquals(revBefore + 1L, ReplayGainStore.revision.value)
+
+        // Lookup by a different mediaId with matching localUri resolves the container's tags.
+        val resolved = ReplayGainStore.infoFor("cue::container::2", "content://media/audio/777")
+        assertEquals(-5.5f, resolved?.trackGainDb!!, 0.001f)
+
+        ReplayGainStore.setTrackMeta("cue::container::2", isDirectFile = true, localUri = "content://media/audio/777")
+        assertEquals(true, ReplayGainStore.isDirectFileFor("cue::container::2"))
+        assertEquals("content://media/audio/777", ReplayGainStore.localUriFor("cue::container::2"))
+
+        val evalAlbum = ReplayGainStore.evaluateGain(
+            info = resolved,
+            mode = ReplayGainMode.ALBUM,
+            isAlbumContext = true,
+            preampDb = 0f,
+            preventClipping = false,
+            isDirectFile = true,
+        )
+        assertEquals(-3.0f, evalAlbum?.gainDb!!, 0.001f)
+        assertEquals(ReplayGainStore.GainSource.ALBUM_TAG, evalAlbum.source)
+    }
 }

@@ -225,9 +225,6 @@ class QueueWindow(
             require(restored.currentIndex != null || restored.consumed.isEmpty()) {
                 "an unstarted snapshot cannot have consumed tracks"
             }
-            require(restored.shuffled || restored.logicalOrder.indices.all {
-                restored.logicalOrder[it] == it
-            }) { "shuffle-off snapshots must use canonical order" }
             if (restored.shuffled) {
                 require((0 until restored.logicalCursor).all {
                     restored.logicalOrder[it] in restored.consumed
@@ -386,6 +383,74 @@ class QueueWindow(
             return false
         }
         excludedEntries.add(entry)
+        return true
+    }
+
+    /**
+     * Reorder an upcoming occurrence within its cycle so a manual drag-reorder of a CONTEXT row
+     * stays consistent with bounded top-up and persistence.
+     *
+     * Moves [fromEntry] to the logical slot currently occupied by [toEntry] (matching
+     * `Player.moveMediaItem` semantics). Both entries must belong to the same upcoming cycle and
+     * sit strictly ahead of the cursor (and remain unconsumed when shuffle is enabled).
+     */
+    fun moveUpcoming(fromEntry: QueueWindowEntry, toEntry: QueueWindowEntry): Boolean {
+        if (currentIndex == null) return false
+        if (fromEntry == toEntry) return true
+        if (fromEntry.cycleId != toEntry.cycleId) return false
+        if (fromEntry.canonicalIndex !in 0 until canonicalCount ||
+            toEntry.canonicalIndex !in 0 until canonicalCount
+        ) return false
+        if (fromEntry in excludedEntries || toEntry in excludedEntries) return false
+
+        if (fromEntry.cycleId == activeCycleId) {
+            val fromPos = inversePositions[fromEntry.canonicalIndex]
+            val toPos = inversePositions[toEntry.canonicalIndex]
+            if (fromPos <= logicalCursor || toPos <= logicalCursor) return false
+            if (shuffled && (fromEntry.canonicalIndex in consumed || toEntry.canonicalIndex in consumed)) {
+                return false
+            }
+            val previousBoundaryFinal = boundaryFinal()
+            val moved = logicalOrder[fromPos]
+            if (fromPos < toPos) {
+                for (i in fromPos until toPos) logicalOrder[i] = logicalOrder[i + 1]
+            } else {
+                for (i in fromPos downTo toPos + 1) logicalOrder[i] = logicalOrder[i - 1]
+            }
+            logicalOrder[toPos] = moved
+            rebuildInverse()
+            if (boundaryFinal() != previousBoundaryFinal) plannedCycles.clear()
+            return true
+        }
+
+        val planned = plannedCycles[fromEntry.cycleId] ?: return false
+        val fromPos = planned.indexOf(fromEntry.canonicalIndex)
+        val toPos = planned.indexOf(toEntry.canonicalIndex)
+        if (fromPos < 0 || toPos < 0) return false
+        val moved = planned[fromPos]
+        if (fromPos < toPos) {
+            for (i in fromPos until toPos) planned[i] = planned[i + 1]
+        } else {
+            for (i in fromPos downTo toPos + 1) planned[i] = planned[i - 1]
+        }
+        planned[toPos] = moved
+        return true
+    }
+
+    /**
+     * Reorders all upcoming active-cycle positions (`logicalCursor + 1 .. lastIndex`) according to
+     * [rankByCanonical] (lower rank plays earlier), keeping history and current index intact and
+     * clearing stale future cycle plans so Repeat-All reflects the updated order.
+     */
+    fun reorderUpcomingByRank(rankByCanonical: Map<Int, Int>): Boolean {
+        if (currentIndex == null || logicalCursor < 0 || logicalCursor + 2 >= logicalOrder.size) return false
+        val start = logicalCursor + 1
+        val tail = (start until logicalOrder.size).map { logicalOrder[it] }
+        val sorted = tail.sortedWith(compareBy<Int> { rankByCanonical[it] ?: Int.MAX_VALUE }.thenBy { inversePositions[it] })
+        if (sorted == tail) return false
+        for (i in sorted.indices) logicalOrder[start + i] = sorted[i]
+        rebuildInverse()
+        plannedCycles.clear()
         return true
     }
 

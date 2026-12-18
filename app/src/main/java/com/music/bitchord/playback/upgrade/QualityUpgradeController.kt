@@ -144,8 +144,12 @@ internal class QualityUpgradeController(host: QualityUpgradeControllerHost) : Qu
         val item = player.currentMediaItem ?: return
         val mediaId = item.mediaId
         val uri = item.localConfiguration?.uri
-        // Local device files play directly from storage — never hunt online for Hi-Res/Lossless/Opus.
-        if (nerdStats.isLocalPlayback(mediaId, item)) return
+        // Direct files (local storage, saved downloads, SMB, WebDAV) play as-is —
+        // never hunt online for Hi-Res/Lossless/Opus replacements.
+        if (nerdStats.isDirectFilePlayback(mediaId, item)) {
+            NerdStats.onLosslessRaceEnd(mediaId)
+            return
+        }
         // The loader selected an entire FLAC from disk. No further
         // catalogue search or "Upgrading Quality" request is necessary.
         if (AudioCache.isReplayingCachedFlac(mediaId)) return
@@ -287,7 +291,11 @@ internal class QualityUpgradeController(host: QualityUpgradeControllerHost) : Qu
      */
     fun upgradeQualityNow() {
         val player = player ?: return
-        val mediaId = player.currentMediaItem?.mediaId ?: return
+        val item = player.currentMediaItem ?: return
+        val mediaId = item.mediaId
+        // Direct files (local, downloaded, SMB, WebDAV) never upgrade online;
+        // bail before unpinning, clearing caches, or consuming manual cooldown.
+        if (nerdStats.isDirectFilePlayback(mediaId, item)) return
         // No swap is allowed while casting; do not burn the cooldown or unpin
         // the track for a search that cannot land.
         if (castPlayback.active || CastController.state.value.casting) return

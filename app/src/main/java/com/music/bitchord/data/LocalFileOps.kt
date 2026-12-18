@@ -104,19 +104,22 @@ object LocalFileOps {
 
         if (hasAllFilesAccess()) {
             val deleted = ArrayList<Song>(deletable.size)
+            val resolvedMediaUris = ArrayList<String>(deletable.size)
             for (song in deletable) {
-                if (deleteSingleDirectly(appContext, song)) {
+                val (ok, mediaUriStr) = deleteSingleDirectly(appContext, song)
+                if (ok) {
                     deleted.add(song)
+                    if (mediaUriStr != null) resolvedMediaUris.add(mediaUriStr)
                 }
             }
             if (deleted.isNotEmpty()) {
-                cleanupAfterDelete(appContext, deleted)
+                cleanupAfterDelete(appContext, deleted, resolvedMediaUris)
                 return@withContext DeleteResult.Deleted(deleted)
             }
         }
 
         // Scoped storage (API 30+ without All-Files access): try SAF first, else batch MediaStore.createDeleteRequest
-        val safSongs = deletable.filter { it.localUri?.startsWith("content://com.android.externalstorage") == true }
+        val safSongs = deletable.filter { LocalSafSupport.isSafDocumentUri(it.localUri) }
         val deletedSaf = ArrayList<Song>()
         for (song in safSongs) {
             val ok = runCatching {
@@ -155,13 +158,13 @@ object LocalFileOps {
         cleanupAfterDelete(context.applicationContext, songs)
     }
 
-    private fun deleteSingleDirectly(context: Context, song: Song): Boolean {
+    private fun deleteSingleDirectly(context: Context, song: Song): Pair<Boolean, String?> {
         var removed = false
+        val mediaUri = resolveMediaStoreUri(context, song)
         val file = song.localPath?.let(::File)
         if (file != null && file.exists()) {
             removed = runCatching { file.delete() }.getOrDefault(false)
         }
-        val mediaUri = resolveMediaStoreUri(context, song)
         if (mediaUri != null) {
             val rows = runCatching { context.contentResolver.delete(mediaUri, null, null) }.getOrDefault(0)
             if (rows > 0) removed = true
@@ -171,19 +174,19 @@ object LocalFileOps {
                 DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(song.localUri!!))
             }.getOrDefault(false)
         }
-        return removed
+        return removed to mediaUri?.toString()
     }
 
-    private suspend fun cleanupAfterDelete(context: Context, deleted: List<Song>) {
-        LocalLibraryIndex.removeSongs(context, deleted)
-        // Also remove deleted tracks from offline playlists & Liked songs
-        val playlists = OfflinePlaylists.playlists.value
-        for (playlist in playlists) {
-            for (song in deleted) {
-                if (playlist.songs.any { it.localUri == song.localUri || it.videoId == song.videoId }) {
-                    OfflinePlaylists.remove(playlist.id, song)
-                }
-            }
-        }
+    private suspend fun cleanupAfterDelete(
+        context: Context,
+        deleted: List<Song>,
+        extraUris: Collection<String> = emptyList(),
+    ) {
+        LocalLibraryCoordinator.onLocalSongsDeleted(
+            context = context,
+            deleted = deleted,
+            notifyDownloads = true,
+            extraUris = extraUris,
+        )
     }
 }

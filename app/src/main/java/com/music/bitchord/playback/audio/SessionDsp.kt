@@ -1,20 +1,35 @@
 package com.music.bitchord.playback.audio
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
+import com.music.bitchord.data.AudioFileFormats
+import com.music.bitchord.data.FastAudioTagReader
+import com.music.bitchord.data.LocalLibraryIndex
+import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.innertube.StreamResolver
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.EqualizerMode
+import com.music.bitchord.data.settings.ReplayGainMode
+import com.music.bitchord.download.Downloads
 import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.AudioRouting
 import com.music.bitchord.playback.CrossfadeController
+import com.music.bitchord.playback.EXTRA_LOCAL_PATH
+import com.music.bitchord.playback.EXTRA_LOCAL_URI
 import com.music.bitchord.playback.EqualizerProcessor
 import com.music.bitchord.playback.LoudnessProcessor
 import com.music.bitchord.playback.SpatialAudioProcessor
 import com.music.bitchord.playback.TransitionFilterProcessor
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -24,6 +39,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.music.bitchord.playback.toneCurve
 import com.music.bitchord.playback.manualCurve
 
@@ -34,6 +50,7 @@ import com.music.bitchord.playback.manualCurve
  */
 internal class SessionDsp(
     private val scope: CoroutineScope,
+    private val context: Context? = null,
     /** The player the session is on, read on the main thread. */
     private val player: () -> ExoPlayer?,
 ) {
@@ -62,6 +79,9 @@ internal class SessionDsp(
         private set
 
     private var loudnessRetryJob: Job? = null
+    private var replayGainHydrateJob: Job? = null
+    private var replayGainHydratingId: String? = null
+    private val replayGainHydratedMisses = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * Whether the format currently arriving at the active player's decoder
@@ -119,6 +139,9 @@ internal class SessionDsp(
 
     fun close() {
         loudnessRetryJob?.cancel()
+        replayGainHydrateJob?.cancel()
+        replayGainHydratingId = null
+        replayGainHydratedMisses.clear()
     }
 
     /**
@@ -140,6 +163,16 @@ internal class SessionDsp(
                 AppSettings.replayGainPreampDb,
                 AppSettings.replayGainPreventClipping,
             ) { _, _, _ -> Unit }.drop(1).collect {
+                setupLoudness(player()?.currentMediaItem?.mediaId)
+            }
+        }
+        scope.launch {
+            ReplayGainStore.libraryRevision.drop(1).collect {
+                replayGainHydratedMisses.clear()
+            }
+        }
+        scope.launch {
+            ReplayGainStore.revision.drop(1).collect {
                 setupLoudness(player()?.currentMediaItem?.mediaId)
             }
         }
@@ -232,20 +265,38 @@ internal class SessionDsp(
 
     private fun replayGainDb(mediaId: String?): Float? {
         val mode = AppSettings.replayGainMode.value
-        if (mode == com.music.bitchord.data.settings.ReplayGainMode.OFF) return null
+        if (mode == ReplayGainMode.OFF) return null
         val id = mediaId?.takeIf { it.isNotBlank() } ?: return null
-        val info = ReplayGainStore.infoFor(id) ?: return null
+        val localUri = ReplayGainStore.localUriFor(id)
+        val info = ReplayGainStore.infoFor(id, localUri)
         return ReplayGainStore.computeGainDb(
             info = info,
             mode = mode,
             isAlbumContext = ReplayGainStore.isAlbumContextFor(id),
             preampDb = AppSettings.replayGainPreampDb.value,
             preventClipping = AppSettings.replayGainPreventClipping.value,
+            isDirectFile = ReplayGainStore.isDirectFileFor(id),
+        )
+    }
+
+    private fun replayGainEvaluation(mediaId: String?): ReplayGainStore.GainResult? {
+        val mode = AppSettings.replayGainMode.value
+        if (mode == ReplayGainMode.OFF) return null
+        val id = mediaId?.takeIf { it.isNotBlank() } ?: return null
+        val localUri = ReplayGainStore.localUriFor(id)
+        val info = ReplayGainStore.infoFor(id, localUri)
+        return ReplayGainStore.evaluateGain(
+            info = info,
+            mode = mode,
+            isAlbumContext = ReplayGainStore.isAlbumContextFor(id),
+            preampDb = AppSettings.replayGainPreampDb.value,
+            preventClipping = AppSettings.replayGainPreventClipping.value,
+            isDirectFile = ReplayGainStore.isDirectFileFor(id),
         )
     }
 
     private fun loudnessGainMb(mediaId: String?): Int? {
-        // Prefer embedded ReplayGain tags on local files when ReplayGain is enabled.
+        // Prefer ReplayGain (embedded tags, or untagged direct-file preamp) when ReplayGain is enabled.
         replayGainDb(mediaId)?.let { rgDb ->
             return (rgDb * 100.0).roundToInt().coerceIn(MIN_REPLAYGAIN_MB, MAX_REPLAYGAIN_MB)
         }
@@ -271,19 +322,136 @@ internal class SessionDsp(
         updateAlbumContexts(exoPlayer)
         activeLoudness().track(mediaId, nextMediaIdOf(exoPlayer))
         publishLoudnessFor(mediaId)
+        maybeHydrateReplayGain(exoPlayer.currentMediaItem)
     }
 
     private fun updateAlbumContexts(exoPlayer: ExoPlayer) {
         val cur = exoPlayer.currentMediaItemIndex
         if (cur in 0 until exoPlayer.mediaItemCount) {
-            val id = exoPlayer.getMediaItemAt(cur).mediaId
+            val item = exoPlayer.getMediaItemAt(cur)
+            val id = item.mediaId
             ReplayGainStore.setAlbumContext(id, isAlbumContextAt(exoPlayer, cur))
+            ReplayGainStore.setTrackMeta(id, isDirectFile = isDirectFileItem(item), localUri = resolveItemLocalUri(item))
         }
         val next = exoPlayer.nextMediaItemIndex
         if (next != C.INDEX_UNSET && next in 0 until exoPlayer.mediaItemCount) {
-            val nextId = exoPlayer.getMediaItemAt(next).mediaId
+            val nextItem = exoPlayer.getMediaItemAt(next)
+            val nextId = nextItem.mediaId
             ReplayGainStore.setAlbumContext(nextId, isAlbumContextAt(exoPlayer, next))
+            ReplayGainStore.setTrackMeta(nextId, isDirectFile = isDirectFileItem(nextItem), localUri = resolveItemLocalUri(nextItem))
         }
+    }
+
+    private fun isDirectFileItem(item: MediaItem): Boolean {
+        val mediaId = item.mediaId
+        if (mediaId.startsWith("content://") || mediaId.startsWith("file://") ||
+            mediaId.startsWith("/") || mediaId.startsWith("smb:") || mediaId.startsWith("webdav:")
+        ) {
+            return true
+        }
+        val uriScheme = item.localConfiguration?.uri?.scheme?.lowercase()
+        if (uriScheme == "file" || uriScheme == "content" || uriScheme == "smb") return true
+        val reqScheme = item.requestMetadata.mediaUri?.scheme?.lowercase()
+        if (reqScheme == "file" || reqScheme == "content" || reqScheme == "smb") return true
+        val extras = item.mediaMetadata.extras
+        if (!extras?.getString(EXTRA_LOCAL_URI).isNullOrBlank()) return true
+        if (!extras?.getString(EXTRA_LOCAL_PATH).isNullOrBlank()) return true
+        return Downloads.verifiedSavedUri(mediaId) != null
+    }
+
+    private fun resolveItemLocalUri(item: MediaItem): String? {
+        val mediaId = item.mediaId
+        if (mediaId.startsWith("content://") || mediaId.startsWith("file://")) return mediaId
+        if (mediaId.startsWith("/")) return "file://$mediaId"
+        val localUri = item.localConfiguration?.uri
+        if (localUri != null && (localUri.scheme == "file" || localUri.scheme == "content")) {
+            return localUri.toString()
+        }
+        val extraUri = item.mediaMetadata.extras?.getString(EXTRA_LOCAL_URI)
+        if (!extraUri.isNullOrBlank()) return extraUri
+        val extraPath = item.mediaMetadata.extras?.getString(EXTRA_LOCAL_PATH)
+        if (!extraPath.isNullOrBlank()) return Uri.fromFile(File(extraPath)).toString()
+        return Downloads.verifiedSavedUri(mediaId)
+    }
+
+    private fun maybeHydrateReplayGain(item: MediaItem?) {
+        val appContext = context?.applicationContext ?: return
+        if (AppSettings.replayGainMode.value == ReplayGainMode.OFF) return
+        val mediaItem = item ?: return
+        val id = mediaItem.mediaId.takeIf { it.isNotBlank() } ?: return
+        if (!isDirectFileItem(mediaItem)) return
+        val localUri = resolveItemLocalUri(mediaItem)
+        if (ReplayGainStore.infoFor(id, localUri) != null) return
+        if (id in replayGainHydratedMisses) return
+        // Avoid cancelling and re-reading when hydration for this exact track is already in flight.
+        if (replayGainHydrateJob?.isActive == true && replayGainHydratingId == id) return
+        // Only local device/content/file URIs can be header-read via local filesystem or ContentResolver.
+        val localPath = mediaItem.mediaMetadata.extras?.getString(EXTRA_LOCAL_PATH)
+        val canReadLocally = !localPath.isNullOrBlank() ||
+            localUri?.startsWith("file://") == true ||
+            localUri?.startsWith("content://") == true
+        if (!canReadLocally) return
+        if (replayGainHydratedMisses.size > 256) replayGainHydratedMisses.clear()
+
+        replayGainHydrateJob?.cancel()
+        replayGainHydratingId = id
+        replayGainHydrateJob = scope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    if (LocalLibraryIndex.songs.value.isEmpty()) {
+                        // LocalLibraryIndex.init syncs ReplayGainStore automatically once songs emit.
+                        runCatching { LocalLibraryIndex.get(appContext) }
+                        if (ReplayGainStore.infoFor(id, localUri) != null) return@withContext true
+                    }
+                    val file = localPath?.let(::File)?.takeIf { it.canRead() }
+                        ?: localUri?.takeIf { it.startsWith("file://") }?.let { runCatching { Uri.parse(it).path }.getOrNull() }
+                            ?.let(::File)?.takeIf { it.canRead() }
+                    val ext = resolveAudioExtension(appContext, localPath, localUri)
+                    val fast = when {
+                        file != null -> FastAudioTagReader.readFile(file)
+                        !localUri.isNullOrBlank() && !ext.isNullOrBlank() ->
+                            LocalMediaRepository.readFastTagsFromUri(appContext, localUri, ext)
+                        else -> null
+                    }
+                    if (fast != null && (fast.replayGainTrackDb != null || fast.replayGainAlbumDb != null)) {
+                        ReplayGainStore.register(
+                            mediaId = id,
+                            localUri = localUri,
+                            info = ReplayGainStore.ReplayGainInfo(
+                                trackGainDb = fast.replayGainTrackDb,
+                                albumGainDb = fast.replayGainAlbumDb,
+                                trackPeak = fast.replayGainTrackPeak,
+                                albumPeak = fast.replayGainAlbumPeak,
+                            ),
+                        )
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!found) {
+                    replayGainHydratedMisses.add(id)
+                }
+                if (player()?.currentMediaItem?.mediaId == id) {
+                    publishLoudnessFor(id)
+                }
+            } finally {
+                if (replayGainHydratingId == id) replayGainHydratingId = null
+            }
+        }
+    }
+
+    private fun resolveAudioExtension(context: Context, localPath: String?, localUri: String?): String? {
+        AudioFileFormats.extensionOf(localPath).takeIf { it.isNotBlank() }?.let { return it }
+        AudioFileFormats.extensionOf(localUri?.substringBefore('?')).takeIf { it.isNotBlank() }?.let { return it }
+        val parsed = localUri?.takeIf { it.startsWith("content://") }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: return null
+        val displayName = runCatching {
+            context.contentResolver.query(parsed, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return AudioFileFormats.extensionOf(displayName).takeIf { it.isNotBlank() }
     }
 
     private fun isAlbumContextAt(exoPlayer: ExoPlayer, index: Int): Boolean {
@@ -312,17 +480,32 @@ internal class SessionDsp(
     }
 
     private fun publishLoudnessFor(mediaId: String?) {
-        val rgDb = replayGainDb(mediaId)
-        if (rgDb != null) {
-            AudioOutputStatus.publishLoudness(gainDb = rgDb, lufs = null)
+        val rg = replayGainEvaluation(mediaId)
+        if (rg != null) {
+            val kind = when (rg.source) {
+                ReplayGainStore.GainSource.TRACK_TAG -> AudioOutputStatus.LoudnessKind.REPLAYGAIN_TRACK
+                ReplayGainStore.GainSource.ALBUM_TAG -> AudioOutputStatus.LoudnessKind.REPLAYGAIN_ALBUM
+                ReplayGainStore.GainSource.UNTAGGED_PREAMP -> AudioOutputStatus.LoudnessKind.REPLAYGAIN_PREAMP
+            }
+            AudioOutputStatus.publishLoudness(gainDb = rg.gainDb, lufs = null, source = rg.source.label, kind = kind)
             return
         }
         val gainMb = loudnessGainMb(mediaId)
         val lufs = mediaId?.takeIf { it.isNotBlank() }?.let(StreamResolver::loudnessDbFor)
         if (gainMb == null || lufs == null) {
-            AudioOutputStatus.publishLoudness(gainDb = null, lufs = null)
+            AudioOutputStatus.publishLoudness(
+                gainDb = null,
+                lufs = null,
+                source = null,
+                kind = AudioOutputStatus.LoudnessKind.NONE,
+            )
         } else {
-            AudioOutputStatus.publishLoudness(gainDb = gainMb / 100f, lufs = lufs.toFloat())
+            AudioOutputStatus.publishLoudness(
+                gainDb = gainMb / 100f,
+                lufs = lufs.toFloat(),
+                source = "Loudness",
+                kind = AudioOutputStatus.LoudnessKind.LOUDNESS_NORMALIZATION,
+            )
         }
     }
 
