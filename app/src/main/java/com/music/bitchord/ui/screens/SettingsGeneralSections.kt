@@ -523,6 +523,7 @@ internal fun SettingsAppearanceSection(
                         NowPlayingLayout.POSTER to SettingsChoiceKind.POSTER_LAYOUT_SETTINGS,
                         NowPlayingLayout.TAPE_DECK to SettingsChoiceKind.TAPE_DECK_LAYOUT_SETTINGS,
                         NowPlayingLayout.GIRADISCHI to SettingsChoiceKind.GIRADISCHI_LAYOUT_SETTINGS,
+                        NowPlayingLayout.AURALIS to SettingsChoiceKind.AURALIS_LAYOUT_SETTINGS,
                     )) {
                         val label = stringResource(R.string.hide_volume_bar)
                         val skin = nowPlayingLayoutLabel(layout)

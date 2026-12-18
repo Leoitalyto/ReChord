@@ -27,7 +27,15 @@ enum class AudioQuality(
     ;
 }
 
-enum class NowPlayingLayout { DEFAULT, VINYL, POSTER, TAPE_DECK, GIRADISCHI }
+/** Saved by name; new layouts go at the end, and an unknown saved name falls back to DEFAULT. */
+enum class NowPlayingLayout { DEFAULT, VINYL, POSTER, TAPE_DECK, GIRADISCHI, AURALIS }
+
+/** Choices for the tube-amplifier (Auralis) player skin. */
+data class AuralisPrefs(
+    /** Meters, tubes and reels move gently instead of following every beat. */
+    val calm: Boolean = false,
+    val hideVolume: Boolean = false,
+)
 
 /** Choices for the turntable (Giradischi) player skin. */
 data class GiradischiPrefs(

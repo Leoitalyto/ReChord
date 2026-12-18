@@ -1,6 +1,6 @@
 /**
- * Server side of the Giradischi unlock: install / sign-in register, PayPal
- * one-time payment, exempt list and CSV export.
+ * Server side of the paid layouts (Giradischi, Auralis): install / sign-in
+ * register, one PayPal one-time payment per layout, exempt list and CSV export.
  *
  * The app never writes to Firestore itself (see firestore.rules); every
  * write happens here with admin rights, after checking who is asking.
@@ -12,19 +12,27 @@ import { defineSecret, defineString } from "firebase-functions/params";
 import { CallableRequest, HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import {
+  DEFAULT_PRODUCT,
   PRICE_CURRENCY,
   PRICE_VALUE,
+  PRODUCTS,
+  PRODUCT_TITLES,
+  Product,
   addDevice,
   allowedPackage,
   captureIdFromEvent,
   checkCapturedOrder,
   csv,
+  customIdFor,
   decideAccess,
+  entitlementStatusFor,
   escapeHtml,
   normalizeEmail,
+  parseCustomId,
   shortText,
   validInstallId,
   validOrderId,
+  validProduct,
 } from "./rules";
 
 initializeApp();
@@ -80,17 +88,24 @@ async function accessFor(caller: Caller, installId: string | null) {
     db.doc(`entitlements/${caller.uid}`).get(),
     db.doc(`users/${caller.uid}`).get(),
   ]);
-  const access = decideAccess({
-    exempt: exemptDoc.exists || isAdmin(caller.email),
-    entitlementStatus: entDoc.get("status"),
-    devices: (userDoc.get("devices") as string[] | undefined) ?? [],
-    installId,
-  });
-  const paidAt = entDoc.get("paidAt") as Timestamp | undefined;
+  const ent = entDoc.data();
+  const exempt = exemptDoc.exists || isAdmin(caller.email);
+  const devices = (userDoc.get("devices") as string[] | undefined) ?? [];
+  const products = {} as Record<Product, { access: string; paidAt: number | null }>;
+  for (const product of PRODUCTS) {
+    const paidAt = (ent?.products?.[product]?.paidAt ??
+      (product === DEFAULT_PRODUCT ? ent?.paidAt : undefined)) as Timestamp | undefined;
+    products[product] = {
+      access: decideAccess({ exempt, entitlementStatus: entitlementStatusFor(ent, product), devices, installId }),
+      paidAt: paidAt instanceof Timestamp ? paidAt.toMillis() : null,
+    };
+  }
   return {
-    access,
+    // Apps from before Auralis read only these two: the Giradischi's answer.
+    access: products[DEFAULT_PRODUCT].access,
+    paidAt: products[DEFAULT_PRODUCT].paidAt,
+    products,
     admin: isAdmin(caller.email),
-    paidAt: paidAt ? paidAt.toMillis() : null,
   };
 }
 
@@ -133,7 +148,7 @@ async function paypal(path: string, init: { method: string; body?: unknown; requ
 }
 
 /** Writes the payment and unlock once; repeated calls for the same order change nothing. */
-async function recordPaid(orderId: string, uid: string, captureId: string, payerEmail: string | undefined, source: string) {
+async function recordPaid(orderId: string, uid: string, product: Product, captureId: string, payerEmail: string | undefined, source: string) {
   const userDoc = await db.doc(`users/${uid}`).get();
   await db.runTransaction(async (tx) => {
     const payRef = db.doc(`payments/${orderId}`);
@@ -144,6 +159,7 @@ async function recordPaid(orderId: string, uid: string, captureId: string, payer
       uid,
       email: userDoc.get("email") ?? null,
       payerEmail: payerEmail ?? null,
+      product,
       amount: PRICE_VALUE,
       currency: PRICE_CURRENCY,
       status: "COMPLETED",
@@ -151,8 +167,17 @@ async function recordPaid(orderId: string, uid: string, captureId: string, payer
       source,
       paidAt: now,
     }, { merge: true });
-    tx.set(db.doc(`entitlements/${uid}`), { status: "paid", orderId, paidAt: now }, { merge: true });
+    tx.set(db.doc(`entitlements/${uid}`), entitlementUpdate(product, { status: "paid", orderId, paidAt: now }), { merge: true });
   });
+}
+
+/**
+ * The fields to merge into `entitlements/{uid}` for one product. The
+ * Giradischi also keeps the top-level fields that apps and records from
+ * before Auralis read.
+ */
+function entitlementUpdate(product: Product, fields: Record<string, unknown>): Record<string, unknown> {
+  return product === DEFAULT_PRODUCT ? { ...fields, products: { [product]: fields } } : { products: { [product]: fields } };
 }
 
 // ---------------------------------------------------------------- register
@@ -208,11 +233,12 @@ export const getEntitlement = onCall(async (request) => {
 
 // ---------------------------------------------------------------- PayPal
 
-/** Starts a 5 € one-time PayPal order and returns the page to open. */
+/** Starts a 5 € one-time PayPal order for one layout and returns the page to open. */
 export const createPaypalOrder = onCall({ secrets: PAYPAL_SECRETS }, async (request) => {
   const caller = requireGoogle(request);
   const pkg = allowedPackage(request.data?.package);
-  const current = await accessFor(caller, null);
+  const product = validProduct(request.data?.product);
+  const current = (await accessFor(caller, null)).products[product];
   if (current.access === "paid" || current.access === "exempt") {
     throw new HttpsError("already-exists", "already_unlocked");
   }
@@ -224,8 +250,8 @@ export const createPaypalOrder = onCall({ secrets: PAYPAL_SECRETS }, async (requ
     body: {
       intent: "CAPTURE",
       purchase_units: [{
-        custom_id: caller.uid,
-        description: "Giradischi ReChord",
+        custom_id: customIdFor(caller.uid, product),
+        description: `${PRODUCT_TITLES[product]} ReChord`,
         amount: { currency_code: PRICE_CURRENCY, value: PRICE_VALUE },
       }],
       payment_source: {
@@ -251,12 +277,13 @@ export const createPaypalOrder = onCall({ secrets: PAYPAL_SECRETS }, async (requ
   await db.doc(`payments/${json.id}`).set({
     uid: caller.uid,
     email: caller.email,
+    product,
     amount: PRICE_VALUE,
     currency: PRICE_CURRENCY,
     status: "CREATED",
     createdAt: FieldValue.serverTimestamp(),
   }, { merge: true });
-  return { orderId: json.id as string, approveUrl: approve.href as string };
+  return { orderId: json.id as string, approveUrl: approve.href as string, product };
 });
 
 /** Completes the order the user approved on PayPal. Safe to call more than once. */
@@ -269,9 +296,11 @@ export const capturePaypalOrder = onCall({ secrets: PAYPAL_SECRETS }, async (req
   let { status, json: order } = await paypal(`/v2/checkout/orders/${orderId}`, { method: "GET" });
   if (status === 404) throw new HttpsError("not-found", "order");
   if (status >= 300) throw new HttpsError("unavailable", "paypal");
-  if (order?.purchase_units?.[0]?.custom_id !== caller.uid) {
+  const owner = parseCustomId(order?.purchase_units?.[0]?.custom_id);
+  if (owner?.uid !== caller.uid) {
     throw new HttpsError("permission-denied", "wrong_user");
   }
+  const product = owner.product;
   if (order.status === "APPROVED") {
     ({ status, json: order } = await paypal(`/v2/checkout/orders/${orderId}/capture`, {
       method: "POST",
@@ -288,10 +317,10 @@ export const capturePaypalOrder = onCall({ secrets: PAYPAL_SECRETS }, async (req
   if (order.status !== "COMPLETED") {
     return { ...(await accessFor(caller, installId)), result: order.status === "APPROVED" || order.status === "CREATED" || order.status === "PAYER_ACTION_REQUIRED" ? "waiting" : "failed" };
   }
-  const check = checkCapturedOrder(order, caller.uid);
+  const check = checkCapturedOrder(order, caller.uid, product);
   if (check.ok && check.captureId) {
-    await recordPaid(orderId, caller.uid, check.captureId, check.payerEmail, "app");
-    return { ...(await accessFor(caller, installId)), result: "paid" };
+    await recordPaid(orderId, caller.uid, product, check.captureId, check.payerEmail, "app");
+    return { ...(await accessFor(caller, installId)), result: "paid", product };
   }
   if (check.pending) {
     await db.doc(`payments/${orderId}`).set({ status: "PENDING", captureId: check.captureId ?? null }, { merge: true });
@@ -350,10 +379,12 @@ export const paypalWebhook = onRequest({ secrets: [...PAYPAL_SECRETS, PAYPAL_WEB
       const orderId = event.resource?.supplementary_data?.related_ids?.order_id;
       if (validOrderId(orderId)) {
         const { status, json: order } = await paypal(`/v2/checkout/orders/${orderId}`, { method: "GET" });
-        const uid = order?.purchase_units?.[0]?.custom_id;
-        if (status < 300 && typeof uid === "string") {
-          const check = checkCapturedOrder(order, uid);
-          if (check.ok && check.captureId) await recordPaid(orderId, uid, check.captureId, check.payerEmail, "webhook");
+        const owner = parseCustomId(order?.purchase_units?.[0]?.custom_id);
+        if (status < 300 && owner) {
+          const check = checkCapturedOrder(order, owner.uid, owner.product);
+          if (check.ok && check.captureId) {
+            await recordPaid(orderId, owner.uid, owner.product, check.captureId, check.payerEmail, "webhook");
+          }
         }
       }
     } else if (type === "PAYMENT.CAPTURE.REFUNDED" || type === "PAYMENT.CAPTURE.REVERSED") {
@@ -362,8 +393,12 @@ export const paypalWebhook = onRequest({ secrets: [...PAYPAL_SECRETS, PAYPAL_WEB
         const hits = await db.collection("payments").where("captureId", "==", captureId).limit(1).get();
         for (const pay of hits.docs) {
           const uid = pay.get("uid") as string;
+          const product = validProduct(pay.get("product"));
           await pay.ref.set({ status: type === "PAYMENT.CAPTURE.REFUNDED" ? "REFUNDED" : "REVERSED", endedAt: FieldValue.serverTimestamp() }, { merge: true });
-          await db.doc(`entitlements/${uid}`).set({ status: "revoked", revokedAt: FieldValue.serverTimestamp() }, { merge: true });
+          await db.doc(`entitlements/${uid}`).set(
+            entitlementUpdate(product, { status: "revoked", revokedAt: FieldValue.serverTimestamp() }),
+            { merge: true },
+          );
         }
       }
     }
@@ -410,23 +445,28 @@ export const exportRegistry = onCall(async (request) => {
     db.collection("exempt").get(),
     db.collection("entitlements").get(),
   ]);
-  const status = new Map(ents.docs.map((d) => [d.id, d.get("status") as string]));
+  const entData = new Map(ents.docs.map((d) => [d.id, d.data()]));
+  const statusOf = (uid: string, product: Product) => entitlementStatusFor(entData.get(uid), product);
   const exemptSet = new Set(exempt.docs.map((d) => d.id));
   const rows: unknown[][] = [];
   rows.push(["ACCOUNT"]);
-  rows.push(["email", "nome", "primo accesso", "ultimo accesso", "telefoni", "stato"]);
+  rows.push(["email", "nome", "primo accesso", "ultimo accesso", "telefoni", ...PRODUCTS.map((p) => PRODUCT_TITLES[p])]);
   for (const u of users.docs) {
     const email = u.get("email") as string;
+    const label = (product: Product) => {
+      if (exemptSet.has(email)) return "esente";
+      const s = statusOf(u.id, product);
+      return s === "paid" ? "pagato" : (s === "revoked" ? "rimborsato" : "bloccato");
+    };
     rows.push([email, u.get("name"), ts(u.get("firstSeen")), ts(u.get("lastSeen")),
-      ((u.get("devices") as string[] | undefined) ?? []).length,
-      exemptSet.has(email) ? "esente" : (status.get(u.id) === "paid" ? "pagato" : (status.get(u.id) ?? "bloccato"))]);
+      ((u.get("devices") as string[] | undefined) ?? []).length, ...PRODUCTS.map(label)]);
   }
   rows.push([]);
   rows.push(["PAGAMENTI"]);
-  rows.push(["ordine", "email", "email PayPal", "importo", "valuta", "stato", "creato", "pagato"]);
+  rows.push(["ordine", "layout", "email", "email PayPal", "importo", "valuta", "stato", "creato", "pagato"]);
   for (const p of payments.docs) {
-    rows.push([p.id, p.get("email"), p.get("payerEmail"), p.get("amount"), p.get("currency"), p.get("status"),
-      ts(p.get("createdAt")), ts(p.get("paidAt"))]);
+    rows.push([p.id, PRODUCT_TITLES[validProduct(p.get("product"))], p.get("email"), p.get("payerEmail"), p.get("amount"),
+      p.get("currency"), p.get("status"), ts(p.get("createdAt")), ts(p.get("paidAt"))]);
   }
   rows.push([]);
   rows.push(["ESENTI"]);
@@ -442,6 +482,9 @@ export const exportRegistry = onCall(async (request) => {
     csv: csv(rows),
     installs: installs.size,
     accounts: users.size,
-    paid: [...status.values()].filter((s) => s === "paid").length,
+    // Apps from before Auralis show this one number: the Giradischi's.
+    paid: ents.docs.filter((d) => statusOf(d.id, DEFAULT_PRODUCT) === "paid").length,
+    paidByProduct: Object.fromEntries(PRODUCTS.map((product) =>
+      [product, ents.docs.filter((d) => statusOf(d.id, product) === "paid").length])),
   };
 });

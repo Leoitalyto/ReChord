@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  addDevice, allowedPackage, captureIdFromEvent, checkCapturedOrder, csvCell, decideAccess, normalizeEmail, validInstallId,
+  addDevice, allowedPackage, captureIdFromEvent, checkCapturedOrder, csvCell, customIdFor, decideAccess, entitlementStatusFor,
+  normalizeEmail, parseCustomId, validInstallId, validProduct,
 } from "./rules";
 
 const order = (over: Record<string, unknown> = {}) => ({
@@ -51,4 +52,25 @@ test("inputs are cleaned", () => {
   assert.equal(allowedPackage("evil.app"), "com.music.rechord");
   assert.equal(csvCell("=SUM(1)"), "'=SUM(1)");
   assert.equal(csvCell('a,"b"'), '"a,""b"""');
+});
+test("each layout is its own product", () => {
+  assert.equal(validProduct(undefined), "giradischi");
+  assert.equal(validProduct("auralis"), "auralis");
+  assert.equal(validProduct("evil"), "giradischi");
+  assert.equal(entitlementStatusFor({ status: "paid" }, "giradischi"), "paid");
+  assert.equal(entitlementStatusFor({ status: "paid" }, "auralis"), undefined);
+  assert.equal(entitlementStatusFor({ status: "paid", products: { auralis: { status: "paid" } } }, "auralis"), "paid");
+  assert.equal(entitlementStatusFor({ status: "paid", products: { giradischi: { status: "revoked" } } }, "giradischi"), "revoked");
+  assert.equal(entitlementStatusFor(undefined, "giradischi"), undefined);
+});
+test("custom_id carries the product, old orders are the Giradischi", () => {
+  assert.equal(customIdFor("u1", "giradischi"), "u1");
+  assert.equal(customIdFor("u1", "auralis"), "u1|auralis");
+  assert.deepEqual(parseCustomId("u1"), { uid: "u1", product: "giradischi" });
+  assert.deepEqual(parseCustomId("u1|auralis"), { uid: "u1", product: "auralis" });
+  assert.equal(parseCustomId("u1|nope"), null);
+  assert.equal(parseCustomId(""), null);
+  assert.equal(checkCapturedOrder(order({ custom_id: "u1|auralis" }), "u1", "auralis").ok, true);
+  assert.equal(checkCapturedOrder(order({ custom_id: "u1|auralis" }), "u1", "giradischi").reason, "wrong_product");
+  assert.equal(checkCapturedOrder(order(), "u1", "auralis").reason, "wrong_product");
 });

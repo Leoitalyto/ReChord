@@ -131,6 +131,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
             NowPlayingLayout.VINYL -> AppSettings.hideVinylVolumeBar
             NowPlayingLayout.POSTER -> AppSettings.hidePosterVolumeBar
             NowPlayingLayout.GIRADISCHI -> AppSettings.hideGiradischiVolumeBar
+            NowPlayingLayout.AURALIS -> AppSettings.hideAuralisVolumeBar
             NowPlayingLayout.TAPE_DECK -> AppSettings.hideTapeDeckVolumeBar
         }
         override val hideStatusBar get() = AppSettings.hideStatusBarInPlayer
@@ -138,6 +139,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val lyricsStyle get() = AppSettings.lyricsStyle
         override val vinylAppearance get() = AppSettings.vinylAppearance
         override val giradischiPrefs get() = AppSettings.giradischiPrefs
+        override val auralisPrefs get() = AppSettings.auralisPrefs
         override val posterVisualizer get() = AppSettings.posterVisualizer
         override val posterInteractiveLyrics get() = AppSettings.posterInteractiveLyrics
         override val posterAnimatedArtwork get() = AppSettings.posterAnimatedArtwork

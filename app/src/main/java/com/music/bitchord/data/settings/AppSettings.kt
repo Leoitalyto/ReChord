@@ -30,6 +30,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
 import com.music.bitchord.premium.PremiumGate
+import com.music.bitchord.premium.PremiumProduct
 
 
 /**
@@ -901,6 +902,9 @@ object AppSettings {
     val giradischiPrefs = MutableStateFlow(GiradischiPrefs())
     @Volatile private var chosenGiradischiPrefs = GiradischiPrefs()
     val hideGiradischiVolumeBar = MutableStateFlow(false)
+    /** Auralis options. Not gated: they only matter once the layout is unlocked. */
+    val auralisPrefs = MutableStateFlow(AuralisPrefs())
+    val hideAuralisVolumeBar = MutableStateFlow(false)
     val tapeDeckAppearance = MutableStateFlow(TapeDeckAppearance())
     private const val TAPE_DECK_REEL_FINISH = "tape_deck_reel_finish"
     private const val TAPE_DECK_COLOR_MODE = "tape_deck_color_mode"
@@ -1557,6 +1561,11 @@ object AppSettings {
         )
         publishPremiumGated()
         hideGiradischiVolumeBar.value = giradischiPrefs.value.hideVolume
+        auralisPrefs.value = AuralisPrefs(
+            calm = prefs.getBoolean(KEY_AURALIS_CALM, false),
+            hideVolume = prefs.getBoolean(KEY_AURALIS_HIDE_VOLUME, false),
+        )
+        hideAuralisVolumeBar.value = auralisPrefs.value.hideVolume
         val defaultTapeDeck = TapeDeckAppearance()
         val reelFinish = prefs.getString(TAPE_DECK_REEL_FINISH, null)
         val reelColor = prefs.getString(TAPE_DECK_COLOR_MODE, null)
@@ -2470,8 +2479,7 @@ object AppSettings {
         canvasAutoHide: Boolean,
         tapeDeckHideVolume: Boolean = hideTapeDeckVolumeBar.value,
     ) {
-        if (PremiumGate.isLocked(layout)) PremiumGate.requestUnlock()
-        else chosenNowPlayingLayout = layout
+        if (!PremiumGate.requestIfLocked(layout)) chosenNowPlayingLayout = layout
         prefs.edit()
             .putString(KEY_NOW_PLAYING_LAYOUT, chosenNowPlayingLayout.name)
             .putBoolean(KEY_HIDE_VOLUME_BAR, defaultHideVolume)
@@ -2496,10 +2504,7 @@ object AppSettings {
     }
 
     fun setNowPlayingLayout(value: NowPlayingLayout) {
-        if (PremiumGate.isLocked(value)) {
-            PremiumGate.requestUnlock()
-            return
-        }
+        if (PremiumGate.requestIfLocked(value)) return
         if (chosenNowPlayingLayout == value && nowPlayingLayout.value == value) return
         chosenNowPlayingLayout = value
         publishPremiumGated()
@@ -2509,7 +2514,7 @@ object AppSettings {
     /**
      * Shows what the listener chose, minus what is still locked. Runs at load,
      * after every change of choice and whenever the unlock changes, so a
-     * purchase brings the saved Giradischi choice back on its own.
+     * purchase brings the saved paid-layout choice back on its own.
      */
     private fun publishPremiumGated() {
         nowPlayingLayout.value = PremiumGate.effectiveLayout(chosenNowPlayingLayout)
@@ -2600,8 +2605,8 @@ object AppSettings {
     fun setGiradischiPrefs(requested: GiradischiPrefs) {
         // Locked: the screen shows fullCover off, so a copy of it must not
         // wipe the saved choice, and switching it on asks for the unlock.
-        val value = if (PremiumGate.unlocked.value) requested else {
-            if (requested.fullCover && !giradischiPrefs.value.fullCover) PremiumGate.requestUnlock()
+        val value = if (PremiumGate.isUnlocked(PremiumProduct.GIRADISCHI)) requested else {
+            if (requested.fullCover && !giradischiPrefs.value.fullCover) PremiumGate.requestUnlock(PremiumProduct.GIRADISCHI)
             requested.copy(fullCover = chosenGiradischiPrefs.fullCover)
         }
         if (chosenGiradischiPrefs == value) return
@@ -2615,6 +2620,16 @@ object AppSettings {
             .putBoolean(KEY_GIRADISCHI_CALM, value.calm)
             .putBoolean(KEY_GIRADISCHI_HIDE_VOLUME, value.hideVolume)
             .putBoolean(KEY_GIRADISCHI_FULL_COVER, value.fullCover)
+            .apply()
+    }
+
+    fun setAuralisPrefs(value: AuralisPrefs) {
+        if (auralisPrefs.value == value) return
+        auralisPrefs.value = value
+        hideAuralisVolumeBar.value = value.hideVolume
+        prefs.edit()
+            .putBoolean(KEY_AURALIS_CALM, value.calm)
+            .putBoolean(KEY_AURALIS_HIDE_VOLUME, value.hideVolume)
             .apply()
     }
 
@@ -3663,6 +3678,8 @@ object AppSettings {
     private const val KEY_GIRADISCHI_CALM = "giradischi_calm"
     private const val KEY_GIRADISCHI_HIDE_VOLUME = "giradischi_hide_volume"
     private const val KEY_GIRADISCHI_FULL_COVER = "giradischi_full_cover"
+    private const val KEY_AURALIS_CALM = "auralis_calm"
+    private const val KEY_AURALIS_HIDE_VOLUME = "auralis_hide_volume"
     private const val KEY_HIDE_POSTER_VOLUME_BAR = "hide_poster_volume_bar"
     private const val KEY_HIDE_TAPE_DECK_VOLUME_BAR = "hide_tape_deck_volume_bar"
     private const val KEY_POSTER_VISUALIZER = "poster_visualizer"
