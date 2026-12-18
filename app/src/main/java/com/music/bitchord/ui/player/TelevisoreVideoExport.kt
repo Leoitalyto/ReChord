@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
@@ -337,21 +338,31 @@ internal class TelevisoreOverlay private constructor(
         c.clipRect(screen)
         if (warm != null) drawWarmUp(c, warm, ms)
         if (off > 0f) drawOff(c, off)
+        // As on the player: the picture clear, lines and shading only in the outer tenth.
+        val band = minOf(screen.width(), screen.height()) * TV_EDGE
+        val dark = 0x80000000.toInt()
+        fun edge(x0: Float, y0: Float, x1: Float, y1: Float, gx0: Float, gy0: Float, gx1: Float, gy1: Float) {
+            paint.shader = LinearGradient(gx0, gy0, gx1, gy1, dark, 0x00000000, Shader.TileMode.CLAMP)
+            c.drawRect(x0, y0, x1, y1, paint)
+        }
+        edge(screen.left, screen.top, screen.right, screen.top + band, 0f, screen.top, 0f, screen.top + band)
+        edge(screen.left, screen.bottom - band, screen.right, screen.bottom, 0f, screen.bottom, 0f, screen.bottom - band)
+        edge(screen.left, screen.top, screen.left + band, screen.bottom, screen.left, 0f, screen.left + band, 0f)
+        edge(screen.right - band, screen.top, screen.right, screen.bottom, screen.right, 0f, screen.right - band, 0f)
+        paint.shader = null
         if (prefs.scanlines) {
-            paint.shader = null
-            paint.color = 0x38000000
+            paint.color = 0x33000000
             var y = screen.top
             while (y < screen.bottom) {
-                c.drawRect(screen.left, y, screen.right, y + 1.5f, paint)
+                if (y < screen.top + band || y > screen.bottom - band) {
+                    c.drawRect(screen.left, y, screen.right, y + 1.5f, paint)
+                } else {
+                    c.drawRect(screen.left, y, screen.left + band, y + 1.5f, paint)
+                    c.drawRect(screen.right - band, y, screen.right, y + 1.5f, paint)
+                }
                 y += 4f
             }
         }
-        paint.shader = RadialGradient(
-            screen.centerX(), screen.centerY(), maxOf(screen.width(), screen.height()) * 0.62f,
-            intArrayOf(0x00000000, 0x00000000, 0x8C000000.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
-        )
-        c.drawRect(screen, paint)
-        paint.shader = null
         c.restore()
         val full = Rect(0, 0, w, h)
         c.drawBitmap(body, null, full, bitmapPaint)

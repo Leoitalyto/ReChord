@@ -95,6 +95,9 @@ interface PlayerHost {
     /** Whether [videoId] shows its picture, rather than playing as audio by the listener's choice. */
     fun showsMusicVideoPicture(videoId: String): Boolean = true
 
+    /** The music video matched to the playing song, when the player shows one for an audio track. */
+    val musicVideoCompanionId: StateFlow<String?> get() = NoCompanionVideo
+
     /** The playing music video's width over its height. */
     val musicVideoAspect: StateFlow<Float> get() = DefaultVideoAspect
 
@@ -434,6 +437,7 @@ private val DefaultAuralisPrefs = MutableStateFlow(AuralisPrefs())
 private val DefaultTelevisorePrefs = MutableStateFlow(TelevisorePrefs())
 private val DefaultTelevisoreVideos = MutableStateFlow(TelevisoreVideos())
 private val NoTelevisoreExport = MutableStateFlow(TelevisoreExportUi())
+private val NoCompanionVideo = MutableStateFlow<String?>(null)
 
 /** What the Televisore's export is doing, for one song. */
 data class TelevisoreExportUi(

@@ -1005,7 +1005,7 @@ private fun TelevisoreSettingsRows() {
     SettingsRow(
         icon = SfIcons.Appearance,
         title = "Righe del tubo catodico",
-        subtitle = "Righe sottili sullo schermo, come sui vecchi televisori",
+        subtitle = "Righe sottili sul bordo dello schermo, come sui vecchi televisori",
         trailing = { IosSwitch(checked = prefs.scanlines, onCheckedChange = { AppSettings.setTelevisorePrefs(prefs.copy(scanlines = it)) }) },
         onClick = { AppSettings.setTelevisorePrefs(prefs.copy(scanlines = !prefs.scanlines)) },
     )
