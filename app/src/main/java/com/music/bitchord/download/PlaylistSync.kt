@@ -275,15 +275,34 @@ object PlaylistSync {
      */
     private suspend fun checkLiked(context: Context, approved: Boolean, newestOnly: Boolean): Boolean {
         val existing = Downloads.collections.value[YtMusicRepository.LIKED_MUSIC]
+        val listener = run {
+            val auth = com.music.bitchord.auth.AuthStore(context.applicationContext ?: context)
+            val acct = auth.activeSession?.accountId
+            val prof = auth.activeProfileId
+            if (acct != null && prof != null) "$acct:$prof" else null
+        }
         val listing = if (newestOnly && existing != null) {
             val page = YtMusicRepository.browseSongs(YtMusicRepository.LIKED_MUSIC).getOrNull()
                 ?: return false
-            Listing(page.songs.distinctBy { it.videoId }, complete = true, cover = page.header?.thumbnailUrl)
+            val reconciled = com.music.bitchord.data.PlaylistSnapshotCache.reconcileSongs(
+                listener = listener,
+                browseId = YtMusicRepository.LIKED_MUSIC,
+                serverSongs = page.songs,
+                serverIsComplete = page.continuation == null,
+            )
+            Listing(reconciled.distinctBy { it.videoId }, complete = true, cover = page.header?.thumbnailUrl)
         } else {
-            readWholePlaylist(
+            val raw = readWholePlaylist(
                 first = { YtMusicRepository.browseSongs(YtMusicRepository.LIKED_MUSIC) },
                 more = { YtMusicRepository.moreSongs(it) },
             )
+            val reconciled = com.music.bitchord.data.PlaylistSnapshotCache.reconcileSongs(
+                listener = listener,
+                browseId = YtMusicRepository.LIKED_MUSIC,
+                serverSongs = raw.songs,
+                serverIsComplete = raw.complete,
+            )
+            Listing(reconciled.distinctBy { it.videoId }, complete = raw.complete, cover = raw.cover)
         }
         val record = existing ?: SavedCollection(
             id = YtMusicRepository.LIKED_MUSIC,

@@ -28,12 +28,14 @@ object LocalPlayHistory {
     private const val MAX_COUNT_ENTRIES = 2_000
 
     private val lock = Any()
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private var prefs: SharedPreferences? = null
     private var persistGeneration = 0L
     private var pendingRecent: List<String>? = null
     private var pendingCounts: Map<String, Int>? = null
     private var flushScheduled = false
+    private var initStarted = false
+    private var pendingDiskClear = false
 
     private val _recentKeys = MutableStateFlow<List<String>>(emptyList())
     val recentKeys: StateFlow<List<String>> = _recentKeys.asStateFlow()
@@ -42,34 +44,89 @@ object LocalPlayHistory {
     val playCounts: StateFlow<Map<String, Int>> = _playCounts.asStateFlow()
 
     fun init(context: Context) {
+        val appContext = context.applicationContext
+        val loadGen: Long
         synchronized(lock) {
-            if (prefs != null) return
-            val store = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            prefs = store
+            if (initStarted) return
+            initStarted = true
+            loadGen = persistGeneration
+        }
+        ioScope.launch {
+            val store = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val diskRecent = parseRecent(store.getString(KEY_RECENT, null))
-            val preInitRecent = _recentKeys.value
-            val mergedRecent = if (preInitRecent.isEmpty()) {
-                diskRecent
-            } else {
-                var acc = diskRecent
-                for (k in preInitRecent.asReversed()) acc = addRecent(acc, k, RECENT_LIMIT)
-                acc
-            }
-            _recentKeys.value = mergedRecent
-            if (preInitRecent.isNotEmpty()) persistRecentLocked(mergedRecent)
-
             val diskCounts = parseCounts(store.getString(KEY_COUNTS, null))
-            val preInitCounts = _playCounts.value
-            val mergedCounts = if (preInitCounts.isEmpty()) {
-                diskCounts
+            finishColdStartLoad(store, loadGen, diskRecent, diskCounts)
+        }
+    }
+
+    /** Test helper to exercise async cold-start loading and clear()-during-load races deterministically. */
+    internal fun initForTesting(
+        testPrefs: SharedPreferences,
+        diskLoader: (() -> Pair<List<String>, Map<String, Int>>)? = null,
+    ): kotlinx.coroutines.Job {
+        val loadGen: Long
+        synchronized(lock) {
+            initStarted = true
+            prefs = null
+            pendingRecent = null
+            pendingCounts = null
+            flushScheduled = false
+            pendingDiskClear = false
+            _recentKeys.value = emptyList()
+            _playCounts.value = emptyMap()
+            loadGen = ++persistGeneration
+        }
+        return ioScope.launch {
+            val (diskRecent, diskCounts) = if (diskLoader != null) {
+                diskLoader()
             } else {
-                val combined = LinkedHashMap<String, Int>(diskCounts.size + preInitCounts.size)
-                combined.putAll(diskCounts)
-                for ((k, v) in preInitCounts) combined[k] = (combined[k] ?: 0) + v
-                combined
+                parseRecent(testPrefs.getString(KEY_RECENT, null)) to
+                    parseCounts(testPrefs.getString(KEY_COUNTS, null))
             }
-            _playCounts.value = mergedCounts
-            if (preInitCounts.isNotEmpty()) persistCountsLocked(mergedCounts)
+            finishColdStartLoad(testPrefs, loadGen, diskRecent, diskCounts)
+        }
+    }
+
+    private fun finishColdStartLoad(
+        store: SharedPreferences,
+        loadGen: Long,
+        diskRecent: List<String>,
+        diskCounts: Map<String, Int>,
+    ) {
+        synchronized(lock) {
+            prefs = store
+            if (persistGeneration != loadGen) {
+                // clear() ran while cold-start IO load was in flight: keep pendingDiskClear = true
+                // and let scheduleFlushLocked() atomically wipe disk + persist any post-clear plays.
+                if (_recentKeys.value.isNotEmpty()) pendingRecent = _recentKeys.value
+                if (_playCounts.value.isNotEmpty()) pendingCounts = _playCounts.value
+                if (pendingDiskClear || pendingRecent != null || pendingCounts != null) {
+                    scheduleFlushLocked()
+                }
+            } else {
+                val preInitRecent = _recentKeys.value
+                val mergedRecent = if (preInitRecent.isEmpty()) {
+                    diskRecent
+                } else {
+                    var acc = diskRecent
+                    for (k in preInitRecent.asReversed()) acc = addRecent(acc, k, RECENT_LIMIT)
+                    acc
+                }
+                _recentKeys.value = mergedRecent
+                if (preInitRecent.isNotEmpty()) persistRecentLocked(mergedRecent)
+
+                val preInitCounts = _playCounts.value
+                val mergedCounts = if (preInitCounts.isEmpty()) {
+                    diskCounts
+                } else {
+                    val combined = LinkedHashMap<String, Int>(diskCounts.size + preInitCounts.size)
+                    combined.putAll(diskCounts)
+                    for ((k, v) in preInitCounts) combined[k] = (combined[k] ?: 0) + v
+                    combined
+                }
+                _playCounts.value = mergedCounts
+                if (preInitCounts.isNotEmpty()) persistCountsLocked(mergedCounts)
+            }
         }
     }
 
@@ -100,12 +157,10 @@ object LocalPlayHistory {
             persistGeneration++
             pendingRecent = null
             pendingCounts = null
+            pendingDiskClear = true
             _recentKeys.value = emptyList()
             _playCounts.value = emptyMap()
-            val store = prefs ?: return
-            // apply() updates SharedPreferences in-memory immediately and persists asynchronously,
-            // preserving strict ordering against any record() call that runs right after clear().
-            runCatching { store.edit().remove(KEY_RECENT).remove(KEY_COUNTS).apply() }
+            if (prefs != null) scheduleFlushLocked()
         }
     }
 
@@ -227,20 +282,26 @@ object LocalPlayHistory {
         flushScheduled = true
         ioScope.launch {
             while (true) {
-                val (store, gen, recent, counts) = synchronized(lock) {
+                val (store, gen, clearDisk, recent, counts) = synchronized(lock) {
+                    val clr = pendingDiskClear
                     val r = pendingRecent
                     val c = pendingCounts
+                    pendingDiskClear = false
                     pendingRecent = null
                     pendingCounts = null
-                    if (r == null && c == null) {
+                    if (!clr && r == null && c == null) {
                         flushScheduled = false
                         return@launch
                     }
-                    Quad(prefs, persistGeneration, r, c)
+                    FlushBatch(prefs, persistGeneration, clr, r, c)
                 }
                 if (store == null) continue
                 runCatching {
                     val editor = store.edit()
+                    if (clearDisk) {
+                        editor.remove(KEY_RECENT)
+                        editor.remove(KEY_COUNTS)
+                    }
                     if (recent != null) {
                         val array = JSONArray()
                         recent.forEach { array.put(it) }
@@ -259,9 +320,10 @@ object LocalPlayHistory {
         }
     }
 
-    private data class Quad(
+    private data class FlushBatch(
         val store: SharedPreferences?,
         val gen: Long,
+        val clearDisk: Boolean,
         val recent: List<String>?,
         val counts: Map<String, Int>?,
     )

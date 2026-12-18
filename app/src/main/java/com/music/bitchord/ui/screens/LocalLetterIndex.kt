@@ -61,6 +61,18 @@ internal fun localLetterPositions(
     }
 }
 
+internal fun localLetterPositionsExplicit(
+    items: List<Pair<String, String?>>,
+    start: Int,
+    columns: Int,
+    alphabet: LocalAlphabet = LocalAlphabet(Locale.ENGLISH, ignoreThe = false),
+): Map<String, Int> = buildMap {
+    items.forEachIndexed { index, (raw, sortTag) ->
+        val label = alphabet.labelExplicit(raw, sortTag)
+        if (label !in this) put(label, start + index / columns)
+    }
+}
+
 private data class VisibleLetterSlot(
     val display: String,
     val letterIndex: Int,

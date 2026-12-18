@@ -13,8 +13,7 @@ import org.junit.Test
  * methods when register spills past v255 mis-assign a register type).
  *
  * Scans the compiled devDebug APK whenever it exists and fails if any method in
- * `com.music.bitchord.*` exceeds [DEFAULT_MAX_REGISTERS] (or its explicit
- * shrinking legacy budget in [LEGACY_SHRINKING_BUDGETS]).
+ * `com.music.bitchord.*` exceeds [DEFAULT_MAX_REGISTERS].
  */
 class DexRegisterBudgetTest {
 
@@ -35,9 +34,8 @@ class DexRegisterBudgetTest {
                 val bytes = zip.getInputStream(entry).use { it.readBytes() }
                 for (method in parseBitchordMethods(bytes)) {
                     val key = "${method.className}.${method.methodName}"
-                    val budget = legacyBudgetFor(key) ?: DEFAULT_MAX_REGISTERS
-                    if (method.registers > budget) {
-                        violations += "regs=${method.registers} (budget=$budget, ins=${method.ins}, insns=${method.insns}) $key"
+                    if (method.registers > DEFAULT_MAX_REGISTERS) {
+                        violations += "regs=${method.registers} (budget=$DEFAULT_MAX_REGISTERS, ins=${method.ins}, insns=${method.insns}) $key"
                     }
                 }
             }
@@ -149,16 +147,5 @@ class DexRegisterBudgetTest {
     private companion object {
         /** 15-register safety margin below the 255-register 8-bit DEX boundary. */
         const val DEFAULT_MAX_REGISTERS = 240
-
-        /**
-         * Temporary shrinking ceilings for legacy giant composables (`MainActivity.BitChordApp`).
-         * Never raise these numbers — lower them whenever code is extracted.
-         */
-        fun legacyBudgetFor(key: String): Int? = when {
-            key == "com.music.bitchord.MainActivityKt.BitChordApp-o3XDK20" -> 474
-            key.startsWith("com.music.bitchord.MainActivityKt.BitChordApp_o3XDK20\$lambda\$") -> 274
-            key.startsWith("com.music.bitchord.MainActivityKt\$\$ExternalSyntheticLambda") -> 267
-            else -> null
-        }
     }
 }

@@ -3,6 +3,7 @@ package com.music.bitchord.ui.player
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -11,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.lyrics.LyricsSource
+import com.music.bitchord.data.model.QueueEntryIdentity
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.sharedui.resources.*
@@ -18,7 +20,6 @@ import com.music.bitchord.ui.LyricsProviderState
 import com.music.bitchord.ui.haptics.rememberHaptics
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
 
 // The player's lyrics and queue, standing on their own outside it: what a
@@ -54,7 +55,7 @@ fun LyricsSidePanel(
     val seekToLyric: (Long) -> Unit = { lineTimeMs ->
         onSeek(adjustedLyricsSeekTarget(lineTimeMs, lyricsOffsetMs))
     }
-    val lyricsLoadingText = "..."
+    val lyricsLoadingText = LYRICS_LOADING_SENTINEL
     val lyricsTranslation = rememberLyricsTranslation(
         trackId = song.videoId,
         lyrics = lyrics,
@@ -104,7 +105,7 @@ fun LyricsSidePanel(
                     // is no transport hidden behind these lines for a tap to
                     // bring back.
                     LyricsPanel(
-                        lines = lyrics.orEmpty(),
+                        lines = lyricsTranslation.primaryLines,
                         subLines = lyricsTranslation.subLines,
                         trackKey = song.videoId,
                         playhead = lyricsPlayhead,
@@ -144,9 +145,30 @@ fun QueueSidePanel(
     onMove: (Int, Int) -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    onClearAppend: (() -> Unit)? = null,
+    onSongMenu: (Int, Song) -> Unit = { _, _ -> },
+    onSwipeToQueue: (suspend (Int, Song) -> Boolean)? = null,
+    undoNotice: @Composable (HazeState) -> Unit = {},
+    onBulkAction: (suspend (List<Song>, QueueBulkAction) -> Boolean)? = null,
+    onRemoveEntries: (suspend (List<QueueEntryIdentity>) -> Boolean)? = null,
+    onAddAllToPlaylist: ((List<Song>) -> Unit)? = null,
+    queueSelectTarget: Pair<Int, Song>? = null,
+    onConsumeQueueSelect: () -> Unit = {},
+    onDragActiveChange: (Boolean) -> Unit = {},
     autoplayMode: com.music.bitchord.data.model.AutoplayMode = com.music.bitchord.data.model.AutoplayMode.FAMILIAR,
     onAutoplayModeChange: ((com.music.bitchord.data.model.AutoplayMode) -> Unit)? = null,
 ) {
+    val selectionEnabled = onBulkAction != null || onRemoveEntries != null
+    val selection = if (selectionEnabled) remember { QueueSelectionState() } else null
+    val showHistory by PlayerSettings.showQueueHistory.collectAsStateWithLifecycle()
+    LaunchedEffect(queueSelectTarget, selectionEnabled) {
+        val target = queueSelectTarget ?: return@LaunchedEffect
+        if (selection != null) {
+            val rows = splitQueue(queue, queueIndex, showHistory).rows
+            selection.startWithEntry(rows, target.first, target.second)
+        }
+        onConsumeQueueSelect()
+    }
     InlineQueue(
         queue = queue,
         currentIndex = queueIndex,
@@ -159,6 +181,15 @@ fun QueueSidePanel(
         onRemove = onRemove,
         onMove = onMove,
         onClear = onClear,
+        onClearAppend = onClearAppend,
+        onSongMenu = onSongMenu,
+        onSwipeToQueue = onSwipeToQueue,
+        undoNotice = undoNotice,
+        selection = selection,
+        onBulkAction = onBulkAction ?: { _, _ -> false },
+        onRemoveSelected = onRemoveEntries ?: { false },
+        onAddAllToPlaylist = onAddAllToPlaylist,
+        onDragActiveChange = onDragActiveChange,
         modifier = modifier,
     )
 }

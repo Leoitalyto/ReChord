@@ -276,8 +276,12 @@ object QualityUpgrade {
      * the decoder to settle first. Everything here is a fact about the queue
      * entry and the settings; nothing here touches the network.
      */
+    internal fun isUpgradableScheme(scheme: String?): Boolean =
+        scheme.equals("bitchord", ignoreCase = true)
+
     fun couldStillUpgrade(mediaId: String, uri: Uri?): Boolean {
-        if (uri == null || uri.getQueryParameter("v") == null ||
+        if (uri == null || !isUpgradableScheme(uri.scheme) ||
+            uri.getQueryParameter("v") == null ||
             uri.getQueryParameter("m") == "1"
         ) return false
         // Already upgraded: this *is* the better copy. Except when the listener

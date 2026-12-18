@@ -227,6 +227,10 @@
     <string name="spatial_audio_atmos_subtitle">Paused for this track — Dolby Atmos is already spatial</string>
     <string name="auto_romanize_lyrics">Auto-romanize lyrics</string>
     <string name="auto_romanize_lyrics_subtitle">Automatically show romanized pronunciation for non-Latin lyrics</string>
+    <string name="auto_translate_lyrics">Auto-translate lyrics</string>
+    <string name="auto_translate_lyrics_subtitle">Automatically translate foreign-language lyrics when loaded</string>
+    <string name="swap_translated_lyrics">Swap translated lyrics</string>
+    <string name="swap_translated_lyrics_subtitle">Show translated or romanized lyrics as the main text with the original underneath</string>
     <string name="animated_cover_cellular">Play animated cover over cellular</string>
     <string name="replay">Replay</string>
     <string name="replay_subtitle">Your top songs, artists, albums and genres</string>
@@ -1443,6 +1447,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">Interactive lyrics</string>
     <string name="poster_interactive_lyrics_subtitle">Show expressive animated lyrics on the Poster screen</string>
+    <string name="poster_animated_artwork">Motion artwork</string>
+    <string name="poster_animated_artwork_subtitle">Play animated artwork and Spotify Canvas inside the Poster cover</string>
     <string name="vinyl_landscape_full_disc">Full disc in landscape</string>
     <string name="vinyl_landscape_full_disc_subtitle">Show the whole record in landscape instead of the cropped portrait style</string>
     <string name="find_a_playlist">Find a playlist</string>
@@ -1638,6 +1644,13 @@
     <string name="sort_duration">Duration</string>
     <string name="sort_sample_rate_label">Sample rate</string>
     <string name="sort_track_count">Track count</string>
+    <string name="sort_folder_path">Folder path</string>
+    <string name="sort_file_size">File size</string>
+    <string name="local_ignore_articles_title">Ignore leading articles</string>
+    <string name="local_ignore_articles_subtitle">How \"The\", \"A\", and \"An\" are handled when sorting Local Music</string>
+    <string name="local_ignore_articles_off">Off</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">Disc %1$d</string>
     <string name="local_open_folder">Open folder</string>
     <string name="export_playlist">Export playlist (.m3u8)</string>
@@ -1658,7 +1671,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1850,4 +1867,10 @@
     <string name="drive_over_cellular">Sync over mobile data</string>
     <string name="drive_over_cellular_subtitle">When off, automatic syncs wait for Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Remove from queue</string>
+    <string name="tape_deck_appearance">Tape deck appearance</string>
+    <string name="tape_deck_whole_reels">Whole reels in landscape</string>
+    <string name="tape_deck_whole_reels_subtitle">In landscape, show both reels whole instead of cropped by the screen edges</string>
+    <string name="tape_deck_reels_level">Line up reels side by side</string>
+    <string name="tape_deck_reels_level_subtitle">Place the whole reels level with each other instead of staggered</string>
 </resources>

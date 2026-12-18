@@ -271,7 +271,7 @@ class QueueCoordinatorTest {
     }
 
     @Test
-    fun `findUserQueueInsertionIndex for addToQueue inserts after last user queue item`() {
+    fun `findUserQueueInsertionIndex for addToQueue inserts after context and ahead of autoplay`() {
         val timeline = listOf(
             testSong("song0"),
             testSong("u1", tier = QueueTier.USER_QUEUE),
@@ -281,11 +281,11 @@ class QueueCoordinatorTest {
         )
 
         val index = QueueCoordinator.findUserQueueInsertionIndex(timeline, currentIndex = 0, isNext = false)
-        assertEquals(3, index) // Ahead of c1
+        assertEquals(4, index) // After c1, ahead of a1
     }
 
     @Test
-    fun `findUserQueueInsertionIndex for addToQueue with no user queue inserts ahead of context`() {
+    fun `findUserQueueInsertionIndex for addToQueue with no autoplay inserts at end of context`() {
         val timeline = listOf(
             testSong("song0"),
             testSong("c1", tier = QueueTier.CONTEXT),
@@ -293,7 +293,7 @@ class QueueCoordinatorTest {
         )
 
         val index = QueueCoordinator.findUserQueueInsertionIndex(timeline, currentIndex = 0, isNext = false)
-        assertEquals(1, index) // Ahead of c1
+        assertEquals(3, index) // End of playlist/context
     }
 
     @Test

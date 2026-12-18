@@ -336,7 +336,10 @@ private fun DeckHeader(deck: MixDeck, sweep: State<Float>, modifier: Modifier = 
             SkeletonBlock(sweep, Modifier.size(46.dp), RoundedCornerShape(6.dp))
         } else {
             AsyncImage(
-                model = deck.artworkUrl,
+                model = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(
+                    deck.artworkUrl,
+                    com.music.bitchord.data.model.ROW_ART_PX,
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

@@ -204,12 +204,23 @@ enum class LocalMusicSort {
     DURATION_ASC,
     FILENAME_ASC,
     FILENAME_DESC,
+    FOLDER_PATH_ASC,
+    FOLDER_PATH_DESC,
+    FILE_SIZE_DESC,
+    FILE_SIZE_ASC,
     SAMPLE_RATE_DESC,
     SAMPLE_RATE_ASC,
     TRACK_NUMBER_ASC,
     TRACK_NUMBER_DESC,
     TRACK_COUNT_DESC,
     TRACK_COUNT_ASC,
+}
+
+/** How leading articles ("The", "A", "An") are handled when sorting Local Music alphabetically. */
+enum class LocalIgnoreArticles {
+    OFF,
+    THE,
+    THE_A_AN,
 }
 
 /** Whether Local Music uses the A–Z letter index rail or a continuous fast scroll bar. */
@@ -262,7 +273,7 @@ data class LocalScanFolder(
     val includeSubfolders: Boolean = true,
 )
 
-/** App-only metadata override for formats without safe in-place tag writers (WAV/AIFF/WV/APE/DSF). */
+/** App-only metadata override for split `.cue` tracks or explicit read-only fallbacks. */
 @Serializable
 data class LocalTagOverride(
     val title: String? = null,
@@ -275,7 +286,18 @@ data class LocalTagOverride(
     val year: Int? = null,
     val customArtworkPath: String? = null,
     val preferEmbeddedCover: Boolean = false,
-)
+    /** Explicit field names cleared by the user so optional tags never snap back on rescan. */
+    val clearedFields: Set<String> = emptySet(),
+) {
+    companion object {
+        const val FIELD_ALBUM = "album"
+        const val FIELD_ALBUM_ARTIST = "albumArtist"
+        const val FIELD_TRACK_NUMBER = "trackNumber"
+        const val FIELD_DISC_NUMBER = "discNumber"
+        const val FIELD_GENRE = "genre"
+        const val FIELD_YEAR = "year"
+    }
+}
 
 /**
  * Ordering for the track list on an album or playlist page — the same idea as
@@ -294,6 +316,7 @@ enum class SongSort {
      * carry one, which in practice means an album off the device's files.
      */
     TRACK_NUMBER,
+    TRACK_NUMBER_DESC,
     TITLE_ASC,
     TITLE_DESC,
     ARTIST_ASC,
@@ -312,8 +335,14 @@ enum class SongSort {
     DURATION_ASC,
     FILENAME_ASC,
     FILENAME_DESC,
+    FOLDER_PATH_ASC,
+    FOLDER_PATH_DESC,
+    FILE_SIZE_DESC,
+    FILE_SIZE_ASC,
     SAMPLE_RATE_DESC,
     SAMPLE_RATE_ASC,
+    TRACK_COUNT_DESC,
+    TRACK_COUNT_ASC,
 }
 
 /**
@@ -668,9 +697,13 @@ object AppSettings {
     val hideVolumeBar = MutableStateFlow(false)
     val hideVinylVolumeBar = MutableStateFlow(false)
     val hidePosterVolumeBar = MutableStateFlow(false)
+    val hideTapeDeckVolumeBar = MutableStateFlow(false)
     val posterVisualizer = MutableStateFlow(false)
     val posterInteractiveLyrics = MutableStateFlow(true)
+    val posterAnimatedArtwork = MutableStateFlow(true)
     val vinylLandscapeFullDisc = MutableStateFlow(false)
+    val tapeDeckWholeReels = MutableStateFlow(true)
+    val tapeDeckReelsLevel = MutableStateFlow(false)
     /** Per-song lyrics timing offsets in milliseconds, keyed by song videoId. */
     val perSongLyricsOffsets = MutableStateFlow<Map<String, Int>>(emptyMap())
 
@@ -761,8 +794,14 @@ object AppSettings {
      */
     val translationLanguage = MutableStateFlow("")
 
+    /** Automatically translates foreign-language lyrics when loaded. */
+    val autoTranslateLyrics = MutableStateFlow(false)
+
     /** Automatically romanizes non-Latin lyrics when loaded. Seeded on for fresh installs. */
     val autoRomanizeLyrics = MutableStateFlow(false)
+
+    /** Swaps translated/romanized lyrics into the main primary slot with the original smaller underneath. */
+    val swapTranslatedLyrics = MutableStateFlow(false)
 
     /**
      * Plays a looping video behind the cover art on the player when one is
@@ -862,6 +901,12 @@ object AppSettings {
     val giradischiPrefs = MutableStateFlow(GiradischiPrefs())
     @Volatile private var chosenGiradischiPrefs = GiradischiPrefs()
     val hideGiradischiVolumeBar = MutableStateFlow(false)
+    val tapeDeckAppearance = MutableStateFlow(TapeDeckAppearance())
+    private const val TAPE_DECK_REEL_FINISH = "tape_deck_reel_finish"
+    private const val TAPE_DECK_COLOR_MODE = "tape_deck_color_mode"
+    private const val TAPE_DECK_CUSTOM_COLOR = "tape_deck_custom_color"
+    private const val TAPE_DECK_TAPE_COLOR = "tape_deck_tape_color"
+    private const val TAPE_DECK_ALBUM_COVER = "tape_deck_album_cover"
     private const val VINYL_COLOR_MODE = "vinyl_color_mode"
     private const val VINYL_FINISH = "vinyl_finish"
     private const val VINYL_CUSTOM_COLOR = "vinyl_custom_color"
@@ -933,6 +978,9 @@ object AppSettings {
     /** Layout used by the Recents shelf on Play; compact tracks are the default. */
     val librarySort = MutableStateFlow(LibrarySort.DEFAULT)
 
+    /** Per-shelf sort order on Library "Show All" grids (falls back to [librarySort]). */
+    val libraryShelfSorts = MutableStateFlow<Map<String, LibrarySort>>(emptyMap())
+
     /**
      * Each album/playlist page's track-list order, keyed by browse id —
      * Spotify-style, every page keeps its own. A page never touched reads as
@@ -949,6 +997,8 @@ object AppSettings {
     val localLegacyScanMode = MutableStateFlow(LocalLegacyScanMode.AUTO)
     val libraryScrollStyle = MutableStateFlow(LibraryScrollStyle.ALPHABET)
     val localMusicLayout = MutableStateFlow(LocalMusicLayout.HUB)
+    /** How leading articles ("The", "A", "An") are handled when sorting Local Music. */
+    val localIgnoreArticles = MutableStateFlow(LocalIgnoreArticles.THE)
     /** Top-level app mode: ONLINE_AND_LOCAL (default) or LOCAL_ONLY. */
     val appMode = MutableStateFlow(AppMode.ONLINE_AND_LOCAL)
     /** Skip folders containing a `.nomedia` marker during direct/SAF scans (true on fresh installs, preserved for upgrades). */
@@ -1406,9 +1456,13 @@ object AppSettings {
         hideVolumeBar.value = prefs.getBoolean(KEY_HIDE_VOLUME_BAR, false)
         hideVinylVolumeBar.value = prefs.getBoolean(KEY_HIDE_VINYL_VOLUME_BAR, false)
         hidePosterVolumeBar.value = prefs.getBoolean(KEY_HIDE_POSTER_VOLUME_BAR, false)
+        hideTapeDeckVolumeBar.value = prefs.getBoolean(KEY_HIDE_TAPE_DECK_VOLUME_BAR, false)
         posterVisualizer.value = prefs.getBoolean(KEY_POSTER_VISUALIZER, false)
         posterInteractiveLyrics.value = prefs.getBoolean(KEY_POSTER_INTERACTIVE_LYRICS, true)
+        posterAnimatedArtwork.value = prefs.getBoolean(KEY_POSTER_ANIMATED_ARTWORK, true)
         vinylLandscapeFullDisc.value = prefs.getBoolean(KEY_VINYL_LANDSCAPE_FULL_DISC, false)
+        tapeDeckWholeReels.value = prefs.getBoolean(KEY_TAPE_DECK_WHOLE_REELS, true)
+        tapeDeckReelsLevel.value = prefs.getBoolean(KEY_TAPE_DECK_REELS_LEVEL, false)
         perSongLyricsOffsets.value = parsePerSongOffsets(prefs.getString(KEY_PER_SONG_LYRICS_OFFSETS, null))
         hideStatusBarInPlayer.value = prefs.getBoolean(KEY_HIDE_STATUS_BAR_IN_PLAYER, false)
         hideSongStatus.value = prefs.getBoolean(KEY_HIDE_SONG_STATUS, false)
@@ -1461,7 +1515,9 @@ object AppSettings {
         lyricsOffsetMs.value = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0)
             .coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
         translationLanguage.value = prefs.getString(KEY_TRANSLATION_LANGUAGE, "").orEmpty()
+        autoTranslateLyrics.value = prefs.getBoolean(KEY_AUTO_TRANSLATE_LYRICS, false)
         autoRomanizeLyrics.value = prefs.getBoolean(KEY_AUTO_ROMANIZE_LYRICS, false)
+        swapTranslatedLyrics.value = prefs.getBoolean(KEY_SWAP_TRANSLATED_LYRICS, false)
         if (highPerformanceMode.value) {
             reduceAnimation.value = false
             reduceDynamicBlur.value = false
@@ -1501,6 +1557,18 @@ object AppSettings {
         )
         publishPremiumGated()
         hideGiradischiVolumeBar.value = giradischiPrefs.value.hideVolume
+        val defaultTapeDeck = TapeDeckAppearance()
+        val reelFinish = prefs.getString(TAPE_DECK_REEL_FINISH, null)
+        val reelColor = prefs.getString(TAPE_DECK_COLOR_MODE, null)
+        val tapeColor = prefs.getString(TAPE_DECK_TAPE_COLOR, null)
+        val reelCover = prefs.getString(TAPE_DECK_ALBUM_COVER, null)
+        tapeDeckAppearance.value = TapeDeckAppearance(
+            finish = ReelFinish.entries.firstOrNull { it.name == reelFinish } ?: defaultTapeDeck.finish,
+            colorMode = ReelColorMode.entries.firstOrNull { it.name == reelColor } ?: defaultTapeDeck.colorMode,
+            customColor = prefs.getInt(TAPE_DECK_CUSTOM_COLOR, defaultTapeDeck.customColor),
+            tape = TapeColor.entries.firstOrNull { it.name == tapeColor } ?: defaultTapeDeck.tape,
+            cover = ReelCover.entries.firstOrNull { it.name == reelCover } ?: defaultTapeDeck.cover,
+        )
         val savedLyricsStyle = prefs.getString(KEY_LYRICS_STYLE, null)
         lyricsStyle.value = LyricsStyle.entries.firstOrNull { it.name == savedLyricsStyle && it != LyricsStyle.DEFAULT }
             ?: LyricsStyle.MOTION
@@ -1537,6 +1605,7 @@ object AppSettings {
         librarySort.value = prefs.getString(KEY_LIBRARY_SORT, null)
             ?.let { saved -> LibrarySort.entries.firstOrNull { it.name == saved } }
             ?: LibrarySort.DEFAULT
+        libraryShelfSorts.value = parseLibraryShelfSorts(prefs.getString(KEY_LIBRARY_SHELF_SORTS, null))
         detailSongSorts.value = readDetailSongSorts()
         localMusicFolderUri.value = prefs.getString(KEY_LOCAL_MUSIC_FOLDER_URI, "").orEmpty()
         localMusicScanMode.value = prefs.getString(KEY_LOCAL_MUSIC_SCAN_MODE, null)
@@ -1553,6 +1622,9 @@ object AppSettings {
         localMusicLayout.value = prefs.getString(KEY_LOCAL_MUSIC_LAYOUT, null)
             ?.let { saved -> LocalMusicLayout.entries.firstOrNull { it.name == saved } }
             ?: LocalMusicLayout.HUB
+        localIgnoreArticles.value = prefs.getString(KEY_LOCAL_IGNORE_ARTICLES, null)
+            ?.let { saved -> LocalIgnoreArticles.entries.firstOrNull { it.name == saved } }
+            ?: LocalIgnoreArticles.THE
         appMode.value = prefs.getString(KEY_APP_MODE, null)
             ?.let { saved -> AppMode.entries.firstOrNull { it.name == saved } }
             ?: AppMode.ONLINE_AND_LOCAL
@@ -2230,9 +2302,19 @@ object AppSettings {
         prefs.edit().putString(KEY_TRANSLATION_LANGUAGE, value).apply()
     }
 
+    fun setAutoTranslateLyrics(value: Boolean) {
+        autoTranslateLyrics.value = value
+        prefs.edit().putBoolean(KEY_AUTO_TRANSLATE_LYRICS, value).apply()
+    }
+
     fun setAutoRomanizeLyrics(value: Boolean) {
         autoRomanizeLyrics.value = value
         prefs.edit().putBoolean(KEY_AUTO_ROMANIZE_LYRICS, value).apply()
+    }
+
+    fun setSwapTranslatedLyrics(value: Boolean) {
+        swapTranslatedLyrics.value = value
+        prefs.edit().putBoolean(KEY_SWAP_TRANSLATED_LYRICS, value).apply()
     }
 
     fun setSyncedLyrics(value: Boolean) {
@@ -2386,6 +2468,7 @@ object AppSettings {
         theme: PlayerTheme,
         coverOverCellular: Boolean,
         canvasAutoHide: Boolean,
+        tapeDeckHideVolume: Boolean = hideTapeDeckVolumeBar.value,
     ) {
         if (PremiumGate.isLocked(layout)) PremiumGate.requestUnlock()
         else chosenNowPlayingLayout = layout
@@ -2394,6 +2477,7 @@ object AppSettings {
             .putBoolean(KEY_HIDE_VOLUME_BAR, defaultHideVolume)
             .putBoolean(KEY_HIDE_VINYL_VOLUME_BAR, vinylHideVolume)
             .putBoolean(KEY_HIDE_POSTER_VOLUME_BAR, posterHideVolume)
+            .putBoolean(KEY_HIDE_TAPE_DECK_VOLUME_BAR, tapeDeckHideVolume)
             .putBoolean(KEY_FULL_BLEED_ARTWORK, fullBleed)
             .putString(KEY_PLAYER_THEME, theme.name)
             .putBoolean(KEY_CANVAS_OVER_CELLULAR, coverOverCellular)
@@ -2402,10 +2486,12 @@ object AppSettings {
         hideVolumeBar.value = defaultHideVolume
         hideVinylVolumeBar.value = vinylHideVolume
         hidePosterVolumeBar.value = posterHideVolume
+        hideTapeDeckVolumeBar.value = tapeDeckHideVolume
         fullBleedArtwork.value = fullBleed
         playerTheme.value = theme
         canvasOverCellular.value = coverOverCellular
         spotifyCanvasAutoHide.value = canvasAutoHide
+        updateEffectiveSpotifyCanvasSettings()
         publishPremiumGated()
     }
 
@@ -2440,6 +2526,36 @@ object AppSettings {
         if (posterInteractiveLyrics.value == enabled) return
         posterInteractiveLyrics.value = enabled
         prefs.edit().putBoolean(KEY_POSTER_INTERACTIVE_LYRICS, enabled).apply()
+    }
+
+    fun setPosterAnimatedArtwork(enabled: Boolean) {
+        if (posterAnimatedArtwork.value == enabled) return
+        posterAnimatedArtwork.value = enabled
+        prefs.edit().putBoolean(KEY_POSTER_ANIMATED_ARTWORK, enabled).apply()
+    }
+
+    fun setTapeDeckWholeReels(enabled: Boolean) {
+        if (tapeDeckWholeReels.value == enabled) return
+        tapeDeckWholeReels.value = enabled
+        prefs.edit().putBoolean(KEY_TAPE_DECK_WHOLE_REELS, enabled).apply()
+    }
+
+    fun setTapeDeckReelsLevel(enabled: Boolean) {
+        if (tapeDeckReelsLevel.value == enabled) return
+        tapeDeckReelsLevel.value = enabled
+        prefs.edit().putBoolean(KEY_TAPE_DECK_REELS_LEVEL, enabled).apply()
+    }
+
+    fun setTapeDeckAppearance(value: TapeDeckAppearance) {
+        if (tapeDeckAppearance.value == value) return
+        tapeDeckAppearance.value = value
+        prefs.edit()
+            .putString(TAPE_DECK_REEL_FINISH, value.finish.name)
+            .putString(TAPE_DECK_COLOR_MODE, value.colorMode.name)
+            .putInt(TAPE_DECK_CUSTOM_COLOR, value.customColor)
+            .putString(TAPE_DECK_TAPE_COLOR, value.tape.name)
+            .putString(TAPE_DECK_ALBUM_COVER, value.cover.name)
+            .apply()
     }
 
     fun setVinylLandscapeFullDisc(enabled: Boolean) {
@@ -2819,8 +2935,10 @@ object AppSettings {
     }
 
     fun setReplayGenres(value: Boolean) {
+        if (replayGenres.value == value) return
         replayGenres.value = value
         prefs.edit().putBoolean(KEY_REPLAY_GENRES, value).apply()
+        com.music.bitchord.data.stats.ArtistFacts.onGenresPreferenceChanged(value)
     }
 
     fun setFilterNonMusicAudio(value: Boolean) {
@@ -2841,6 +2959,19 @@ object AppSettings {
     fun setLibrarySort(value: LibrarySort) {
         librarySort.value = value
         prefs.edit().putString(KEY_LIBRARY_SORT, value.name).apply()
+    }
+
+    fun setLibrarySortForShelf(shelfTitle: String?, value: LibrarySort) {
+        val key = shelfTitle?.trim()?.takeIf { it.isNotEmpty() }
+        if (key == null) {
+            setLibrarySort(value)
+            return
+        }
+        libraryShelfSorts.value = libraryShelfSorts.value + (key to value)
+        prefs.edit().putString(
+            KEY_LIBRARY_SHELF_SORTS,
+            serializeLibraryShelfSorts(libraryShelfSorts.value),
+        ).apply()
     }
 
     fun setDetailSongSort(browseId: String, value: SongSort) {
@@ -2884,6 +3015,13 @@ object AppSettings {
         localMusicLayout.value = value
         if (this::prefs.isInitialized) {
             prefs.edit().putString(KEY_LOCAL_MUSIC_LAYOUT, value.name).apply()
+        }
+    }
+
+    fun setLocalIgnoreArticles(value: LocalIgnoreArticles) {
+        localIgnoreArticles.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_LOCAL_IGNORE_ARTICLES, value.name).apply()
         }
     }
 
@@ -3188,13 +3326,10 @@ object AppSettings {
         )
     }
 
-    private fun readLocalMusicSort(key: String): LocalMusicSort =
-        when (val saved = prefs.getString(key, null)) {
-            // Date modified is no longer a library ordering. Keep upgrades deterministic
-            // instead of silently treating the removed value as alphabetical.
-            "DATE_MODIFIED" -> LocalMusicSort.DATE_ADDED
-            else -> LocalMusicSort.entries.firstOrNull { it.name == saved } ?: LocalMusicSort.TITLE_ASC
-        }
+    private fun readLocalMusicSort(key: String): LocalMusicSort {
+        val saved = prefs.getString(key, null)
+        return LocalMusicSort.entries.firstOrNull { it.name == saved } ?: LocalMusicSort.TITLE_ASC
+    }
 
     private fun readLibraryViewType(key: String): LibraryViewType =
         prefs.getString(key, null)
@@ -3219,6 +3354,26 @@ object AppSettings {
         pinnedPlaylists.value = updated
         prefs.edit().putString(KEY_PINNED_PLAYLISTS, updated.joinToString(",")).apply()
         return browseId in updated
+    }
+
+    internal fun serializeLibraryShelfSorts(map: Map<String, LibrarySort>): String =
+        Json.encodeToString(
+            MapSerializer(String.serializer(), String.serializer()),
+            map.mapValues { (_, sort) -> sort.name },
+        )
+
+    internal fun parseLibraryShelfSorts(raw: String?): Map<String, LibrarySort> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val decoded = runCatching {
+            Json.decodeFromString(
+                MapSerializer(String.serializer(), String.serializer()),
+                raw.trim(),
+            )
+        }.getOrNull() ?: return emptyMap()
+        return decoded.mapNotNull { (title, name) ->
+            val sort = LibrarySort.entries.firstOrNull { it.name == name }
+            if (title.isBlank() || sort == null) null else title to sort
+        }.toMap()
     }
 
     private fun readDetailSongSorts(): Map<String, SongSort> =
@@ -3509,9 +3664,13 @@ object AppSettings {
     private const val KEY_GIRADISCHI_HIDE_VOLUME = "giradischi_hide_volume"
     private const val KEY_GIRADISCHI_FULL_COVER = "giradischi_full_cover"
     private const val KEY_HIDE_POSTER_VOLUME_BAR = "hide_poster_volume_bar"
+    private const val KEY_HIDE_TAPE_DECK_VOLUME_BAR = "hide_tape_deck_volume_bar"
     private const val KEY_POSTER_VISUALIZER = "poster_visualizer"
     private const val KEY_POSTER_INTERACTIVE_LYRICS = "poster_interactive_lyrics"
+    private const val KEY_POSTER_ANIMATED_ARTWORK = "poster_animated_artwork"
     private const val KEY_VINYL_LANDSCAPE_FULL_DISC = "vinyl_landscape_full_disc"
+    private const val KEY_TAPE_DECK_WHOLE_REELS = "tape_deck_whole_reels"
+    private const val KEY_TAPE_DECK_REELS_LEVEL = "tape_deck_reels_level"
     private const val KEY_PER_SONG_LYRICS_OFFSETS = "per_song_lyrics_offsets"
     private const val KEY_HIDE_STATUS_BAR_IN_PLAYER = "hide_status_bar_in_player"
     private const val KEY_HIDE_SONG_STATUS = "hide_song_status"
@@ -3535,7 +3694,9 @@ object AppSettings {
     private const val KEY_LYRICS_BLUR = "lyrics_blur"
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
+    private const val KEY_AUTO_TRANSLATE_LYRICS = "auto_translate_lyrics"
     private const val KEY_AUTO_ROMANIZE_LYRICS = "auto_romanize_lyrics"
+    private const val KEY_SWAP_TRANSLATED_LYRICS = "swap_translated_lyrics"
     private const val KEY_ANIMATED_CANVAS = "animated_canvas"
     private const val KEY_CANVAS_OVER_CELLULAR = "canvas_over_cellular"
     private const val KEY_DISABLE_SPOTIFY_CANVAS = "disable_spotify_canvas"
@@ -3563,6 +3724,7 @@ object AppSettings {
     private const val KEY_LOCAL_MUSIC_SORT = "local_music_sort"
     private const val KEY_DOWNLOADED_MUSIC_SORT = "downloaded_music_sort"
     private const val KEY_LIBRARY_SORT = "library_sort"
+    private const val KEY_LIBRARY_SHELF_SORTS = "library_shelf_sorts"
     private const val KEY_DETAIL_SONG_SORTS = "detail_song_sorts"
     private const val KEY_LOCAL_MUSIC_VIEW_TYPE = "local_music_view_type"
     private const val KEY_DOWNLOADED_MUSIC_VIEW_TYPE = "downloaded_music_view_type"
@@ -3607,6 +3769,7 @@ object AppSettings {
     private const val KEY_LAST_VERSION_CODE = "last_version_code"
     private const val KEY_LIBRARY_SCROLL_STYLE = "library_scroll_style"
     private const val KEY_LOCAL_MUSIC_LAYOUT = "local_music_layout"
+    private const val KEY_LOCAL_IGNORE_ARTICLES = "local_ignore_articles"
     private const val KEY_LOCAL_HUB_HIDDEN_CATEGORIES = "local_hub_hidden_categories"
     private const val KEY_APP_MODE = "app_mode"
     private const val KEY_LOCAL_MUSIC_RESPECT_NOMEDIA = "local_music_respect_nomedia"

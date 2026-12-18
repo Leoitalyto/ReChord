@@ -18,14 +18,17 @@ fun SyncedLyricsPanel(
     looking: Boolean,
     isPlaying: Boolean,
     onSeekToLine: (Long) -> Unit,
+    /** Romanized or translated lines drawn small underneath each primary line. */
+    subLines: List<LyricLine>? = null,
     /** See [LyricsPanel]'s own: the sung line held mid-panel, not at its top. */
     centerFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     LyricsPanel(
         lines = lines,
+        subLines = subLines,
         trackKey = trackKey,
-        playhead = rememberLyricPlayhead(position),
+        playhead = rememberLyricPlayhead(position, trackKey),
         looking = looking,
         isPlaying = isPlaying,
         onSeekToLine = onSeekToLine,

@@ -88,8 +88,10 @@ import com.music.bitchord.auth.WebSessionMode
 import com.music.bitchord.auth.YouTubeProfile
 import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.ReplayGainMode
 import com.music.bitchord.data.settings.TvPinThrottle
 import com.music.bitchord.data.settings.TvSettings
+import java.util.Locale
 import kotlin.math.ceil
 import kotlinx.coroutines.delay
 import com.music.bitchord.ui.MainViewModel
@@ -1202,9 +1204,105 @@ fun TvScrobbleDialog(onDismiss: () -> Unit) {
     }
 }
 
+internal fun buildVersionLabel(versionName: String, buildNumber: String): String =
+    if (buildNumber.isBlank()) versionName else "$versionName (b$buildNumber)"
+
+internal fun replayGainSummary(mode: ReplayGainMode, preampDb: Float): String {
+    val label = when (mode) {
+        ReplayGainMode.OFF -> return "Off"
+        ReplayGainMode.TRACK -> "Track"
+        ReplayGainMode.ALBUM -> "Album"
+        ReplayGainMode.SMART -> "Smart"
+    }
+    return if (preampDb == 0f) label else "$label · ${formatSignedDb(preampDb)}"
+}
+
+private fun formatSignedDb(db: Float): String =
+    if (db >= 0f) String.format(Locale.US, "+%.1f dB", db) else String.format(Locale.US, "%.1f dB", db)
+
+@Composable
+fun TvReplayGainDialog(onDismiss: () -> Unit) {
+    val mode by AppSettings.replayGainMode.collectAsState()
+    val preampDb by AppSettings.replayGainPreampDb.collectAsState()
+    val preventClipping by AppSettings.replayGainPreventClipping.collectAsState()
+
+    val modes = remember {
+        listOf(
+            Triple(ReplayGainMode.OFF, "Off", "Do not apply ReplayGain tags."),
+            Triple(ReplayGainMode.TRACK, "Track", "Normalize each song to its own track gain."),
+            Triple(ReplayGainMode.ALBUM, "Album", "Keep an album's relative loudness between tracks."),
+            Triple(ReplayGainMode.SMART, "Smart", "Use album gain for albums and track gain elsewhere."),
+        )
+    }
+
+    TvDialog(
+        title = "ReplayGain",
+        message = "Applies embedded ReplayGain tags to balance loudness across tracks and albums.",
+        width = 512.dp,
+        onDismissRequest = onDismiss,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .heightIn(max = 304.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            modes.forEach { (option, label, detail) ->
+                item(key = option.name) {
+                    TvListRow(
+                        title = label,
+                        subtitle = detail,
+                        trailingIcon = if (option == mode) Icons.Rounded.Check else null,
+                        modifier = if (option == mode) Modifier.tvInitialFocus() else Modifier,
+                        onClick = { AppSettings.setReplayGainMode(option) },
+                    )
+                }
+            }
+            if (mode != ReplayGainMode.OFF) {
+                item(key = "preamp") {
+                    TvListRow(
+                        title = "Preamp",
+                        subtitle = "Press Left or Right to adjust (−6.0 to +6.0 dB).",
+                        value = formatSignedDb(preampDb),
+                        modifier = Modifier.onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            val delta = when (event.nativeKeyEvent.keyCode) {
+                                KeyEvent.KEYCODE_DPAD_LEFT -> -0.5f
+                                KeyEvent.KEYCODE_DPAD_RIGHT -> 0.5f
+                                else -> return@onKeyEvent false
+                            }
+                            AppSettings.setReplayGainPreampDb((preampDb + delta).coerceIn(-6f, 6f))
+                            true
+                        },
+                        onClick = {
+                            val next = if (preampDb >= 6f) -6f else (preampDb + 1f).coerceIn(-6f, 6f)
+                            AppSettings.setReplayGainPreampDb(next)
+                        },
+                    )
+                }
+                item(key = "prevent_clipping") {
+                    TvListRow(
+                        title = "Prevent Clipping",
+                        subtitle = "Limits gain using peak tags so loud passages do not distort.",
+                        value = if (preventClipping) "On" else "Off",
+                        onClick = { AppSettings.setReplayGainPreventClipping(!preventClipping) },
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        TvDialogButton(text = "Done", onClick = onDismiss)
+    }
+}
+
 @Composable
 fun TvAboutDialog(onDismiss: () -> Unit) {
-    TvDialog(title = "ReChord", message = "Version ${BuildConfig.VERSION_NAME}", onDismissRequest = onDismiss) {
+    TvDialog(
+        title = "ReChord",
+        message = "Version ${buildVersionLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILD_NUMBER)}",
+        width = 480.dp,
+        onDismissRequest = onDismiss,
+    ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1212,13 +1310,13 @@ fun TvAboutDialog(onDismiss: () -> Unit) {
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
             ) {
-                TvAppMark(size = 56.dp, modifier = Modifier.padding(bottom = 14.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                TvAppMark(size = 44.dp, modifier = Modifier.padding(bottom = 8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TvListRow(title = "BitChord", value = "Kushagra Singh", enabled = false, onClick = {})
                     TvListRow(title = "TV App", value = "Nithyanantha", enabled = false, onClick = {})
                     TvListRow(title = "ReChord", value = "@dabestakoh", enabled = false, onClick = {})
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Free software under GNU GPL-3.0 (no warranty). Credits: Mochy Music, Auris. Not affiliated with YouTube or Google.",
                     style = TvType.Caption,
@@ -1226,7 +1324,7 @@ fun TvAboutDialog(onDismiss: () -> Unit) {
                     textAlign = TextAlign.Center,
                 )
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             TvDialogButton(text = "OK", onClick = onDismiss, initialFocus = true)
         }
     }
@@ -1304,7 +1402,9 @@ fun TvLyricsSourcesDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
     ) {
         LazyColumn(
-            modifier = Modifier.heightIn(max = 304.dp),
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .heightIn(max = 304.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             itemsIndexed(order, key = { _, source -> source.name }) { index, source ->

@@ -103,10 +103,10 @@ describe('autoplaySectionStart (QueueSections)', () => {
   });
 });
 
-/** "c" context, "u" user, "a" AutoPlay; entry ids are the letter plus position. */
+/** "c" context, "u" user (Play Next), "p" append (Add to Queue), "a" AutoPlay. */
 function timeline(spec: string): QueueEntry[] {
-  const tierOf = { c: 'context', u: 'user', a: 'autoplay' } as const;
-  return [...spec].map((c, i) => asEntry(track(`${c}${i}`), tierOf[c as 'c' | 'u' | 'a'], null, `${c}${i}`));
+  const tierOf = { c: 'context', u: 'user', p: 'append', a: 'autoplay' } as const;
+  return [...spec].map((c, i) => asEntry(track(`${c}${i}`), tierOf[c as 'c' | 'u' | 'p' | 'a'], null, `${c}${i}`));
 }
 const order = (entries: QueueEntry[]) => entries.map((e) => e.entryId).join(' ');
 
@@ -118,10 +118,24 @@ describe('QueueTimeline', () => {
     expect(built.map((e) => e.track.videoId)).toEqual(['x', 'y', 'u1', 'u2', 'z']);
   });
 
-  it('inserts Play Next after the current track and Add to Queue after the user queue', () => {
-    const t = timeline('cuucc');
+  it('inserts Play Next after the current track and Add to Queue after context, ahead of AutoPlay', () => {
+    const t = timeline('cuuccpa');
     expect(userQueueInsertionIndex(t, 0, true)).toBe(1);
-    expect(userQueueInsertionIndex(t, 0, false)).toBe(3);
+    expect(userQueueInsertionIndex(t, 0, false)).toBe(6);
+    expect(userQueueInsertionIndex(timeline('cuucc'), 0, false)).toBe(5);
+  });
+
+  it('keeps append queue after context when building a new context queue', () => {
+    const current = timeline('cuucpa');
+    const { timeline: built, startIndex } = buildContextQueue(current, 0, [track('x'), track('y'), track('z')], 1, { title: 'Album', type: 'album' });
+    expect(startIndex).toBe(1);
+    expect(built.map((e) => e.track.videoId)).toEqual(['x', 'y', 'u1', 'u2', 'z', 'p4']);
+  });
+
+  it('preserves append queue in order during shuffle, after shuffled context and ahead of autoplay', () => {
+    const t = timeline('cuccpa');
+    const started = shuffledStartingOrder(t, 0, () => 0);
+    expect(started.map((e) => e.tier)).toEqual(['context', 'user', 'context', 'context', 'append', 'autoplay']);
   });
 
   it('jumps back as a pure seek', () => {

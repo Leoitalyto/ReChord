@@ -614,20 +614,25 @@ private fun RichPresencePreview(
 
         Row(verticalAlignment = Alignment.Top) {
             val artShape = RoundedCornerShape(6.dp)
-            if (song?.thumbnailUrl != null) {
-                AsyncImage(
-                    model = song.artworkAt(CARD_ART_PX),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(84.dp).clip(artShape).thumbnailBorder(artShape),
+            Box(
+                Modifier
+                    .size(84.dp)
+                    .clip(artShape)
+                    .background(MaterialTheme.colorScheme.outline)
+                    .thumbnailBorder(artShape),
+            ) {
+                val artModel = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(
+                    song?.artworkAt(CARD_ART_PX),
+                    CARD_ART_PX,
                 )
-            } else {
-                Box(
-                    Modifier
-                        .size(84.dp)
-                        .clip(artShape)
-                        .background(MaterialTheme.colorScheme.outline),
-                )
+                if (artModel != null) {
+                    AsyncImage(
+                        model = artModel,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

@@ -306,7 +306,8 @@ object WearBridge {
         scope: CoroutineScope,
         localPlayer: () -> ExoPlayer?,
         onChanged: () -> Unit,
-    ): RemoteSpeaker = WatchSpeaker(context.applicationContext, localPlayer, onChanged).also { speaker = it }
+        onStationPivot: () -> Unit = {},
+    ): RemoteSpeaker = WatchSpeaker(context.applicationContext, localPlayer, onChanged, onStationPivot).also { speaker = it }
 
     /** The service is going: the watch stops and the speaker with it. */
     fun releaseSpeaker() {
@@ -808,6 +809,7 @@ internal class WatchSpeaker(
     private val app: Context,
     private val localPlayer: () -> ExoPlayer?,
     private val onChanged: () -> Unit,
+    private val onStationPivot: () -> Unit = {},
 ) : RemoteSpeaker {
 
     override var sink: CastSink? = null
@@ -1070,8 +1072,21 @@ internal class WatchSpeaker(
 
         val player = localPlayer()
         if (player != null && s.mediaId.isNotEmpty() && player.currentMediaItem?.mediaId != s.mediaId) {
-            // The watch moved on by itself: the phone's queue follows.
-            indexOf(player, s.mediaId)?.let { player.seekTo(it, 0L) }
+            // The watch moved on by itself: the phone's queue follows using semantic jump semantics.
+            indexOf(player, s.mediaId)?.let { target ->
+                // Natural advance to the immediate next row stays a plain seek so an AutoPlay
+                // transition isn't treated as an explicit station-pivot jump.
+                if (target == player.currentMediaItemIndex + 1) {
+                    player.seekTo(target, 0L)
+                } else {
+                    com.music.bitchord.playback.QueueCoordinator.jumpToQueueItem(
+                        player,
+                        target,
+                        play = false,
+                        onStationPivot = onStationPivot,
+                    )
+                }
+            }
         }
         if (!loading && s.state == Player.STATE_ENDED) onWatchFinished()
         sink?.onRemotePlaybackChanged()

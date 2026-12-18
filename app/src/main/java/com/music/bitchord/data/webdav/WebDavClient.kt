@@ -1,7 +1,10 @@
 package com.music.bitchord.data.webdav
 
 import com.music.bitchord.data.Http
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -17,6 +20,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
@@ -32,11 +38,16 @@ import javax.xml.parsers.DocumentBuilderFactory
  */
 object WebDavClient {
 
+    const val DEFAULT_HEADER_BYTES = 128 * 1024
+
     data class Entry(
         val url: String,
         val displayName: String,
         val isCollection: Boolean,
         val contentType: String? = null,
+        val sizeBytes: Long = -1L,
+        val lastModifiedMs: Long = 0L,
+        val etag: String? = null,
     )
 
     private val PROPFIND_BODY = """<?xml version="1.0" encoding="utf-8"?>
@@ -45,6 +56,9 @@ object WebDavClient {
     <d:displayname/>
     <d:resourcetype/>
     <d:getcontenttype/>
+    <d:getcontentlength/>
+    <d:getlastmodified/>
+    <d:getetag/>
   </d:prop>
 </d:propfind>
 """.trimIndent().toRequestBody("application/xml; charset=utf-8".toMediaType())
@@ -216,6 +230,64 @@ object WebDavClient {
             }
         }
 
+    /**
+     * Reads up to [maxBytes] from the start of [fileUrl] using HTTP `Range`,
+     * closing the response and underlying stream on every exit path (including
+     * `200 OK` fallback when a server ignores `Range`, errors, or coroutine cancellation).
+     */
+    suspend fun readHeader(
+        fileUrl: String,
+        username: String,
+        password: String,
+        maxBytes: Int = DEFAULT_HEADER_BYTES,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        if (maxBytes <= 0) return@withContext ByteArray(0)
+        val builder = Request.Builder()
+            .url(fileUrl)
+            .header("Range", "bytes=0-${maxBytes - 1}")
+            .get()
+        WebDavConfig.basicAuthHeader(username, password)?.let { builder.header("Authorization", it) }
+        val call = Http.client.newCall(builder.build())
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        try {
+            call.execute().use { response ->
+                if (response.code == 416) {
+                    // Empty 0-byte file returns 416 Range Not Satisfiable for bytes=0-N.
+                    return@withContext ByteArray(0)
+                }
+                if (response.code != 206 && response.code != 200) {
+                    throw WebDavException("Header read failed with ${response.code}")
+                }
+                val contentType = response.header("Content-Type")?.lowercase(Locale.ROOT).orEmpty()
+                if (contentType.startsWith("text/html") || contentType.startsWith("application/xhtml")) {
+                    throw WebDavException("Unexpected HTML response for audio header ($contentType)")
+                }
+                val body = response.body ?: return@withContext ByteArray(0)
+                val buffer = okio.Buffer()
+                var remaining = maxBytes.toLong()
+                body.source().use { source ->
+                    while (remaining > 0L) {
+                        val read = source.read(buffer, remaining)
+                        if (read == -1L) break
+                        remaining -= read
+                    }
+                }
+                // If the server returned 200 (full file) and we stopped early, cancel the call
+                // so OkHttp drops the remaining body instead of draining megabytes to reuse the socket.
+                if (response.code == 200 && remaining == 0L) {
+                    call.cancel()
+                }
+                buffer.readByteArray()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } finally {
+            cancelHandle.dispose()
+        }
+    }
+
     private fun propfind(dirUrl: String, username: String, password: String): Result<List<Entry>> {
         return runCatching {
             val request = propfindRequest(dirUrl, depth = "1", username, password)
@@ -256,9 +328,39 @@ object WebDavClient {
                 ?.getElementsByTagNameNS("*", "collection")?.length?.let { it > 0 } == true
             val contentType = node.getElementsByTagNameNS("*", "getcontenttype")
                 .item(0)?.textContent?.trim()?.takeIf { it.isNotBlank() }
-            out.add(Entry(url = url, displayName = displayName, isCollection = isCollection, contentType = contentType))
+            val sizeBytes = node.getElementsByTagNameNS("*", "getcontentlength")
+                .item(0)?.textContent?.trim()?.toLongOrNull()?.takeIf { it >= 0L } ?: -1L
+            val lastModifiedMs = node.getElementsByTagNameNS("*", "getlastmodified")
+                .item(0)?.textContent?.trim()?.let(::parseHttpDateMs) ?: 0L
+            val etag = node.getElementsByTagNameNS("*", "getetag")
+                .item(0)?.textContent?.trim()?.takeIf { it.isNotBlank() }
+            out.add(
+                Entry(
+                    url = url,
+                    displayName = displayName,
+                    isCollection = isCollection,
+                    contentType = contentType,
+                    sizeBytes = sizeBytes,
+                    lastModifiedMs = lastModifiedMs,
+                    etag = etag,
+                ),
+            )
         }
         return out
+    }
+
+    internal fun parseHttpDateMs(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        runCatching {
+            return ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+        }
+        runCatching {
+            return Instant.parse(raw).toEpochMilli()
+        }
+        runCatching {
+            return ZonedDateTime.parse(raw, DateTimeFormatter.ISO_DATE_TIME).toInstant().toEpochMilli()
+        }
+        return 0L
     }
 
     /**

@@ -436,19 +436,63 @@ suspend fun MediaController.removeQueueItemWithUndo(index: Int, song: Song): Boo
         ),
     )
 
-suspend fun MediaController.removeQueueEntriesWithUndo(entries: List<QueueEntryIdentity>): Boolean {
+suspend fun MediaController.removeQueueEntriesWithUndo(
+    entries: List<QueueEntryIdentity>,
+    recordUndo: Boolean = true,
+): Boolean {
     if (entries.isEmpty()) return false
     val args = Bundle().apply {
         putStringArrayList(EXTRA_QUEUE_BULK_MEDIA_IDS, ArrayList(entries.map { it.mediaId }))
         putStringArrayList(EXTRA_QUEUE_BULK_ENTRY_IDS, ArrayList(entries.map { it.queueEntryId.orEmpty() }))
         putBooleanArray(EXTRA_QUEUE_BULK_ENTRY_ID_PRESENT, entries.map { it.queueEntryId != null }.toBooleanArray())
         putIntArray(EXTRA_QUEUE_BULK_OCCURRENCES, entries.map { it.occurrence }.toIntArray())
+        if (!recordUndo) putBoolean(EXTRA_QUEUE_NO_UNDO, true)
     }
     return acknowledgedQueueEdit(ACTION_QUEUE_REMOVE_ENTRIES_WITH_UNDO, args)
 }
 
-suspend fun MediaController.clearUserQueueWithUndo(): Boolean =
-    acknowledgedQueueEdit(ACTION_QUEUE_CLEAR_WITH_UNDO, Bundle.EMPTY)
+suspend fun MediaController.clearUserQueueWithUndo(tier: QueueTier? = null): Boolean =
+    acknowledgedQueueEdit(
+        ACTION_QUEUE_CLEAR_WITH_UNDO,
+        if (tier != null) bundleOf(EXTRA_QUEUE_CLEAR_TIER to tier.name) else Bundle.EMPTY,
+    )
+
+suspend fun MediaController.moveQueueItemSynchronized(from: Int, to: Int): Boolean =
+    acknowledgedQueueEdit(
+        ACTION_QUEUE_MOVE_ITEM,
+        bundleOf(EXTRA_QUEUE_MOVE_FROM to from, EXTRA_QUEUE_MOVE_TO to to),
+    )
+
+fun MediaController.syncPlaylistQueueRemoval(browseId: String, videoId: String, setVideoId: String?) {
+    sendCustomCommand(
+        SessionCommand(ACTION_SYNC_PLAYLIST_QUEUE_EDIT, Bundle.EMPTY),
+        bundleOf(
+            EXTRA_PLAYLIST_SYNC_BROWSE_ID to browseId,
+            EXTRA_PLAYLIST_SYNC_KIND to "REMOVE",
+            EXTRA_PLAYLIST_SYNC_REMOVED_VIDEO_ID to videoId,
+            EXTRA_PLAYLIST_SYNC_REMOVED_SET_ID to setVideoId,
+        ),
+    )
+}
+
+fun MediaController.syncPlaylistQueueDeletion(browseId: String) {
+    sendCustomCommand(
+        SessionCommand(ACTION_SYNC_PLAYLIST_QUEUE_EDIT, Bundle.EMPTY),
+        bundleOf(
+            EXTRA_PLAYLIST_SYNC_BROWSE_ID to browseId,
+            EXTRA_PLAYLIST_SYNC_KIND to "DELETE",
+        ),
+    )
+}
+
+fun MediaController.syncPlaylistQueueReorder(browseId: String, orderedVideoIds: List<String>) {
+    val args = Bundle().apply {
+        putString(EXTRA_PLAYLIST_SYNC_BROWSE_ID, browseId)
+        putString(EXTRA_PLAYLIST_SYNC_KIND, "REORDER")
+        putStringArrayList(EXTRA_PLAYLIST_SYNC_ORDERED_IDS, ArrayList(orderedVideoIds))
+    }
+    sendCustomCommand(SessionCommand(ACTION_SYNC_PLAYLIST_QUEUE_EDIT, Bundle.EMPTY), args)
+}
 
 suspend fun MediaController.undoQueueEdit(token: String): Boolean =
     acknowledgedQueueEdit(ACTION_QUEUE_UNDO, bundleOf(EXTRA_QUEUE_UNDO_TOKEN to token))
@@ -649,6 +693,7 @@ fun MediaItem.toSong() = Song(
         ?.let { runCatching { PlaybackSourceType.valueOf(it) }.getOrNull() },
     playbackSourceId = mediaMetadata.extras?.getString(EXTRA_PLAYBACK_SOURCE_ID),
     localUri = mediaMetadata.extras?.getString(EXTRA_LOCAL_URI),
+    downloadFormat = mediaMetadata.extras?.getString(EXTRA_DOWNLOAD_FORMAT),
     localPath = mediaMetadata.extras?.getString(EXTRA_LOCAL_PATH),
     clipStartMs = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_CLIP_START_MS) }?.getLong(EXTRA_CLIP_START_MS),
     clipEndMs = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_CLIP_END_MS) }?.getLong(EXTRA_CLIP_END_MS),
@@ -668,6 +713,7 @@ val MediaItem.queueTier: QueueTier
         val tierFromExtras = when (mediaMetadata.extras?.getString(EXTRA_QUEUE_TIER)) {
             "USER_QUEUE" -> QueueTier.USER_QUEUE
             "CONTEXT" -> QueueTier.CONTEXT
+            "APPEND_QUEUE" -> QueueTier.APPEND_QUEUE
             "AUTOPLAY" -> QueueTier.AUTOPLAY
             else -> if (mediaMetadata.extras?.getBoolean(EXTRA_FROM_AUTOPLAY) == true) {
                 QueueTier.AUTOPLAY
@@ -710,12 +756,13 @@ val MediaItem.canonicalIndex: Int?
 private const val EXTRA_FROM_AUTOPLAY = "bitchord.fromAutoplay"
 
 /** @see Song.radioName */
-private const val EXTRA_RADIO_NAME = "bitchord.radioName"
+internal const val EXTRA_RADIO_NAME = "bitchord.radioName"
 
 /** @see Song.playbackSource */
-private const val EXTRA_PLAYBACK_SOURCE = "bitchord.playbackSource"
-private const val EXTRA_PLAYBACK_SOURCE_TYPE = "bitchord.playbackSourceType"
-private const val EXTRA_PLAYBACK_SOURCE_ID = "bitchord.playbackSourceId"
+internal const val EXTRA_PLAYBACK_SOURCE = "bitchord.playbackSource"
+internal const val EXTRA_PLAYBACK_SOURCE_TYPE = "bitchord.playbackSourceType"
+internal const val EXTRA_PLAYBACK_SOURCE_ID = "bitchord.playbackSourceId"
+internal const val EXTRA_DOWNLOAD_FORMAT = "bitchord.downloadFormat"
 
 /**
  * The artist and album pages this track hangs under, when they are known.
@@ -788,14 +835,7 @@ fun MediaController.autoplaySectionStart(): Int = autoplaySectionStart(
  * bytes read fine as a plain file. Formats like flac/mp3/ogg/webm already
  * seek correctly through content:// and are left alone.
  */
-private val DIRECT_FILE_URI_EXTENSIONS = setOf(
-    "m4a", "m4b", "m4p", "mp4", "aac", "3ga", "3gp", "3gpp",
-    "alac", "amr", "awb", "wma", "aif", "aiff", "ac3", "dts",
-    // DSF keeps its tags at the end, so the extractor reads the tail first and
-    // seeks back to the audio; DFF walks every chunk to the end before it
-    // starts, and seeks back the same way.
-    "dsf", "dff",
-)
+private val DIRECT_FILE_URI_EXTENSIONS = com.music.bitchord.data.AudioFileFormats.DIRECT_FILE_URI_EXTENSIONS
 
 private fun resolvePlaybackUri(uriString: String, localPath: String?): String {
     if (localPath.isNullOrBlank() || !uriString.startsWith("content://")) return uriString
@@ -834,6 +874,58 @@ private fun Song.matchQuery(): String = buildString {
 private fun Song.pickedMixQuery(configId: String): String {
     if (SourceRegistry.config(configId)?.kind != SourceKind.ADDON) return ""
     return "&${SourceResolver.MIX_PARAM}=${SourceResolver.mixOf(sourceQuality)}"
+}
+
+/**
+ * Updates matching queue entries' display [MediaMetadata] in-place (title, artist, album, artwork)
+ * after a local tag or artwork edit without restarting or interrupting active playback.
+ */
+fun syncEditedSongMetadataInPlayer(
+    controller: androidx.media3.session.MediaController?,
+    updated: Song,
+    includeArtwork: Boolean = false,
+) = syncEditedSongsMetadataInPlayer(controller, listOf(updated), includeArtwork = includeArtwork)
+
+/** Batch-updates matching queue entries' display [MediaMetadata] in-place after local edits. */
+fun syncEditedSongsMetadataInPlayer(
+    controller: androidx.media3.session.MediaController?,
+    updatedSongs: Collection<Song>,
+    includeArtwork: Boolean = false,
+) {
+    val c = controller ?: return
+    if (updatedSongs.isEmpty()) return
+    val byVideoId = HashMap<String, Song>(updatedSongs.size)
+    val byLocalUri = HashMap<String, Song>(updatedSongs.size)
+    for (song in updatedSongs) {
+        byVideoId[song.videoId] = song
+        if (song.clipStartMs == null && !song.localUri.isNullOrBlank()) {
+            byLocalUri[song.localUri!!] = song
+        }
+    }
+    for (i in 0 until c.mediaItemCount) {
+        val item = c.getMediaItemAt(i)
+        val extras = item.mediaMetadata.extras
+        val itemIsClip = extras?.containsKey(EXTRA_CLIP_START_MS) == true
+        val extraUri = extras?.getString(EXTRA_LOCAL_URI)
+        val updated = if (itemIsClip) {
+            byVideoId[item.mediaId]
+        } else {
+            byVideoId[item.mediaId]
+                ?: byLocalUri[item.mediaId]
+                ?: extraUri?.let { byLocalUri[it] }
+        } ?: continue
+        val builder = item.mediaMetadata.buildUpon()
+            .setTitle(updated.title)
+            .setArtist(updated.artist)
+            .setAlbumTitle(updated.albumName)
+        if (includeArtwork) {
+            val artworkUri = (updated.localAlbumArtwork ?: updated.thumbnailUrl)
+                ?.takeIf { it.isNotBlank() }
+                ?.let(android.net.Uri::parse)
+            builder.setArtworkUri(artworkUri)
+        }
+        c.replaceMediaItem(i, item.buildUpon().setMediaMetadata(builder.build()).build())
+    }
 }
 
 fun Song.toMediaItem(): MediaItem {
@@ -887,6 +979,9 @@ fun Song.toMediaItem(): MediaItem {
         // match is made on them, which the loader thread has no other way to
         // reach.
         else -> "bitchord://watch?v=$videoId${matchQuery()}"
+    }
+    if (localReplayGainTrackDb != null || localReplayGainAlbumDb != null) {
+        com.music.bitchord.playback.audio.ReplayGainStore.register(this)
     }
     return MediaItem.Builder()
         .setMediaId(videoId)
@@ -948,10 +1043,10 @@ fun Song.toMediaItem(): MediaItem {
             // depends on.
             .apply {
                 if (queueTier != QueueTier.CONTEXT || queueEntryId != null || fromAutoplay ||
-                    offlineUri != null || durationText != null ||
+                    offlineUri != null || downloadFormat != null || durationText != null ||
                     artistId != null || albumId != null || setVideoId != null ||
                     isExplicit != null || isVideo || isVideoOrigin || radioName != null ||
-                    sourceQuality != null ||
+                    sourceQuality != null || sourceHiRes ||
                     playbackSource != null || playbackSourceType != null || playbackSourceId != null ||
                     clipStartMs != null || clipEndMs != null
                 ) {
@@ -965,6 +1060,7 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_PLAYBACK_SOURCE_TYPE to playbackSourceType?.name,
                             EXTRA_PLAYBACK_SOURCE_ID to playbackSourceId,
                             EXTRA_LOCAL_URI to offlineUri,
+                            EXTRA_DOWNLOAD_FORMAT to downloadFormat,
                             EXTRA_LOCAL_PATH to localPath,
                             EXTRA_DURATION to durationText,
                             EXTRA_ARTIST_ID to artistId,
@@ -1036,6 +1132,9 @@ fun Song.hasYouTubeOriginal(): Boolean =
     videoId.isNotBlank() &&
         !videoId.startsWith("content://") &&
         !videoId.startsWith("file://") &&
+        !videoId.startsWith("/") &&
+        !videoId.startsWith("smb:") &&
+        !videoId.startsWith("webdav:") &&
         !isVideo &&
         SourceRegistry.parseTrackKey(videoId) == null
 

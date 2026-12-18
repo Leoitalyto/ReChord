@@ -35,6 +35,8 @@ import coil3.compose.LocalPlatformContext
 import com.music.bitchord.ui.graphics.argbPixels
 import com.music.bitchord.ui.graphics.forPixelAccess
 import com.music.bitchord.ui.graphics.imageBitmapOf
+import com.music.bitchord.ui.graphics.isKnownMissingArtwork
+import com.music.bitchord.ui.graphics.takeIfKnownArtwork
 import com.music.bitchord.ui.graphics.toImageBitmap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -404,38 +406,40 @@ internal fun rememberArtworkMesh(
     clipKey: Any? = imageUrl,
 ): ArtworkMesh? {
     val context = LocalPlatformContext.current
+    val effectiveUrl = imageUrl.takeIfKnownArtwork()
     // Keep the old single displayed mesh, but scope clip-derived pixels to the
     // clip owner and let the backdrop fade to fallback when a still is missing.
-    var mesh by remember(imageUrl, clipKey) {
-        mutableStateOf(seed ?: clipMeshFor(clipKey) ?: imageUrl?.let(meshCache::get))
+    var mesh by remember(effectiveUrl, clipKey) {
+        mutableStateOf(seed ?: clipMeshFor(clipKey) ?: effectiveUrl?.let(meshCache::get))
     }
 
-    LaunchedEffect(imageUrl, artPx, clipKey) {
-        if (imageUrl == null || mesh != null) return@LaunchedEffect
-        val request = artworkPixelsRequest(context, imageUrl, artPx, MESH_PX)
+    LaunchedEffect(effectiveUrl, artPx, clipKey) {
+        if (effectiveUrl == null || mesh != null) return@LaunchedEffect
+        val request = artworkPixelsRequest(context, effectiveUrl, artPx, MESH_PX)
         // Tried more than once, because this effect is keyed on the artwork and
         // nothing else: a read that fails is not retried by Coil and cannot be
         // re-triggered from here, so one dropped connection used to leave the
         // backdrop flat — no colour behind the player at all — until the track
         // changed. The cover on top of it has the same guard for the same
         // reason; see [NowPlayingScreen]'s artAttempt.
-        repeat(MESH_ATTEMPTS) { attempt ->
+        for (attempt in 0 until MESH_ATTEMPTS) {
             if (attempt > 0) delay(MESH_RETRY_DELAY_MS)
             val result = SingletonImageLoader.get(context).execute(request)
             val bitmap = (result as? SuccessResult)?.image?.toImageBitmap()
             if (bitmap != null) {
-                val found = cacheStillMesh(imageUrl, bitmap)
+                val found = cacheStillMesh(effectiveUrl, bitmap)
                 if (found != null) {
                     mesh = found
                 } else {
-                    unavailableMeshUrls.add(imageUrl)
+                    unavailableMeshUrls.add(effectiveUrl)
                 }
                 // A cover that decoded but had no mesh in it — see [meshOf] —
                 // is an answer, not a failure. Asking again gets the same one.
                 return@LaunchedEffect
             }
+            if (isKnownMissingArtwork(effectiveUrl)) break
         }
-        unavailableMeshUrls.add(imageUrl)
+        unavailableMeshUrls.add(effectiveUrl)
     }
 
     LaunchedEffect(imageUrl, clipKey, canvasFrame) {

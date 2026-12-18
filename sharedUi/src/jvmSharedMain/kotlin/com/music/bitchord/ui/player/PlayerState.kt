@@ -35,6 +35,9 @@ import coil3.compose.AsyncImagePainter
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.request.crossfade
+import com.music.bitchord.ui.graphics.isKnownMissingArtwork
+import com.music.bitchord.ui.graphics.takeIfKnownArtwork
 import com.music.bitchord.data.canvas.CanvasArtwork
 import com.music.bitchord.data.canvas.CanvasSource
 import com.music.bitchord.data.model.PLAYER_ART_MEMORY_CACHE_KEY_EXTRA
@@ -119,6 +122,7 @@ internal fun playerCoverRequest(
 ): ImageRequest.Builder =
     ImageRequest.Builder(context).data(artworkUrl).size(artPx)
         .memoryCacheKeyExtra(PLAYER_ART_MEMORY_CACHE_KEY_EXTRA, artPx.toString())
+        .apply { if (artworkUrl?.startsWith("localcover:") == true) crossfade(false) }
 
 /**
  * Tracks Coil [MemoryCache.Key]s for recently pre-decoded adjacent player covers so
@@ -244,7 +248,7 @@ internal class PlayerArtwork(
 @Composable
 internal fun rememberPlayerArtwork(remoteArt: String?, artPx: Int = ART_PX): PlayerArtwork {
     val context = LocalPlatformContext.current
-    val artUrl = remoteArt?.artworkAt(artPx)
+    val artUrl = remoteArt.takeIfKnownArtwork()?.artworkAt(artPx)
     val last = remember(artPx) { arrayOfNulls<PlayerArtwork>(1) }
     val art = remember(artUrl, artPx) {
         val preloaded = artUrl?.let { PreloadedCoverKeys.getIfCached(context, it, artPx) }
@@ -254,7 +258,7 @@ internal fun rememberPlayerArtwork(remoteArt: String?, artPx: Int = ART_PX): Pla
         // A track with no artwork at all fails immediately and would fail
         // identically three more times: there is no request to make, so there is
         // nothing a second go could do differently.
-        if (artUrl == null || !art.failed || art.attempt >= ART_RETRIES) return@LaunchedEffect
+        if (artUrl == null || !art.failed || art.attempt >= ART_RETRIES || isKnownMissingArtwork(artUrl)) return@LaunchedEffect
         delay(ART_RETRY_DELAY_MS)
         art.retry()
     }

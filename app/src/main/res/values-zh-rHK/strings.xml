@@ -1505,6 +1505,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">互動歌詞</string>
     <string name="poster_interactive_lyrics_subtitle">喺 Poster 畫面顯示富表現力嘅動態歌詞</string>
+    <string name="poster_animated_artwork">動態封面</string>
+    <string name="poster_animated_artwork_subtitle">喺 Poster 封面入面播放動態封面同 Spotify Canvas</string>
     <string name="find_a_playlist">尋找播放列表</string>
     <string name="no_playlists_match">沒有符合「%1$s」的播放列表</string>
     <string name="hide_lyrics_preview">隱藏歌詞</string>
@@ -1597,6 +1599,10 @@
     <string name="spatial_audio_on_subtitle">空間音訊已開啟</string>
     <string name="auto_romanize_lyrics">自動羅馬化歌詞</string>
     <string name="auto_romanize_lyrics_subtitle">自動為非拉丁文字歌詞顯示羅馬拼音</string>
+    <string name="auto_translate_lyrics">自動翻譯歌詞</string>
+    <string name="auto_translate_lyrics_subtitle">載入外語歌詞時自動翻譯</string>
+    <string name="swap_translated_lyrics">互換翻譯歌詞位置</string>
+    <string name="swap_translated_lyrics_subtitle">將翻譯或羅馬拼音顯示為主要歌詞，原文顯示喺下方</string>
     <string name="local_setup_title">掃描本地音樂</string>
     <string name="local_setup_subtitle">選擇掃描裝置上的所有音訊資料夾，或指定要掃描的資料夾。</string>
     <string name="local_search_all_folders">搜尋所有資料夾</string>
@@ -1693,6 +1699,13 @@
     <string name="sort_duration">時長</string>
     <string name="sort_sample_rate_label">取樣率</string>
     <string name="sort_track_count">曲目數</string>
+    <string name="sort_folder_path">資料夾路徑</string>
+    <string name="sort_file_size">檔案大小</string>
+    <string name="local_ignore_articles_title">排序時忽略開頭冠詞</string>
+    <string name="local_ignore_articles_subtitle">排序本機音樂時如何處理 \"The\"、\"A\" 與 \"An\"</string>
+    <string name="local_ignore_articles_off">關閉</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">光碟 %1$d</string>
     <string name="local_open_folder">開啟資料夾</string>
     <string name="export_playlist">匯出播放清單 (.m3u8)</string>
@@ -1713,7 +1726,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1934,4 +1951,10 @@
     <string name="drive_over_cellular">使用行動數據同步</string>
     <string name="drive_over_cellular_subtitle">關閉時，自動同步會等待 Wi-Fi</string>
     <string name="radio">電台</string>
+    <string name="remove_from_queue">從播放佇列中移除</string>
+    <string name="tape_deck_appearance">磁帶機外觀</string>
+    <string name="tape_deck_whole_reels">橫向時顯示完整捲盤</string>
+    <string name="tape_deck_whole_reels_subtitle">橫向時顯示兩個完整捲盤，而不是被螢幕邊緣裁切</string>
+    <string name="tape_deck_reels_level">捲盤並排對齊</string>
+    <string name="tape_deck_reels_level_subtitle">讓完整捲盤水平並排，而不是錯開擺放</string>
 </resources>

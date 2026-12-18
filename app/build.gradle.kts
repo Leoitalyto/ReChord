@@ -87,6 +87,12 @@ android {
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"ReChord-\"")
+        // Where the in-app updater looks for new releases: the repository CI
+        // builds from (GITHUB_REPOSITORY), so updates always come from this fork.
+        val updateRepo = providers.environmentVariable("GITHUB_REPOSITORY").orNull
+            ?.takeIf { Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+").matches(it) }
+            ?: "Leoitalyto/ReChord"
+        buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         // Set by the Preview CI to the run number so a tester can tell builds
         // apart; empty for every other build. Not part of versionName.
         buildConfigField("String", "BUILD_NUMBER", "\"${providers.gradleProperty("bitchord.buildNumber").orNull.orEmpty().filter { it.isDigit() }}\"")
@@ -481,6 +487,9 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk18on:1.85")
 
     testImplementation("junit:junit:4.13.2")
+    // Android's org.json is a stub in JVM unit tests, so stored playlist JSON
+    // would read back as empty instead of exercising the real parser.
+    testImplementation("org.json:json:20240303")
     // A real HTTP server for the addon tests. The addon protocol is entirely
     // "what does this app send, and what does it do with what comes back", and
     // a hand-rolled fake of the client would be a test of the fake. Pinned to

@@ -109,4 +109,64 @@ internal object Mp4Boxes {
         }
         return out
     }
+
+    /**
+     * Sums a single `moof`'s sample durations for [trackId] without reading `mdat` bytes,
+     * allowing streaming `sidx` generation on arbitrarily large fragmented MP4 files.
+     */
+    fun fragmentDuration(
+        bytes: ByteArray,
+        moof: Box,
+        trackId: Long,
+        trexDuration: Long,
+        trexSize: Long,
+    ): Long? {
+        var totalTicks = 0L
+        var sawSample = false
+        for (traf in boxes(bytes, moof.content, moof.end).filter { it.type == "traf" }) {
+            val parts = boxes(bytes, traf.content, traf.end)
+            val tfhd = parts.firstOrNull { it.type == "tfhd" } ?: continue
+            if (tfhd.content + 8 > tfhd.end) return null
+            if (readU32(bytes, tfhd.content + 4) != trackId) continue
+            val tf = flags(bytes, tfhd)
+            if (tf and 0x1 != 0) return null
+            var p = tfhd.content + 8
+            if (tf and 0x2 != 0) p += 4
+            val defaultDuration = if (tf and 0x8 != 0) {
+                if (p + 4 > tfhd.end) return null
+                readU32(bytes, p).also { p += 4 }
+            } else trexDuration
+            val defaultSize = if (tf and 0x10 != 0) {
+                if (p + 4 > tfhd.end) return null
+                readU32(bytes, p)
+            } else trexSize
+
+            for (trun in parts.filter { it.type == "trun" }) {
+                if (trun.content + 8 > trun.end) return null
+                val f = flags(bytes, trun)
+                val countLong = readU32(bytes, trun.content + 4)
+                if (countLong > 1_000_000L) return null
+                val count = countLong.toInt()
+                var q = trun.content + 8
+                if (f and 0x1 != 0) q += 4
+                if (f and 0x4 != 0) q += 4
+                repeat(count) {
+                    val duration = if (f and 0x100 != 0) {
+                        if (q + 4 > trun.end) return null
+                        readU32(bytes, q).also { q += 4 }
+                    } else defaultDuration
+                    val size = if (f and 0x200 != 0) {
+                        if (q + 4 > trun.end) return null
+                        readU32(bytes, q).also { q += 4 }
+                    } else defaultSize
+                    if (f and 0x400 != 0) q += 4
+                    if (f and 0x800 != 0) q += 4
+                    if (q > trun.end || size <= 0L) return null
+                    totalTicks += duration
+                    sawSample = true
+                }
+            }
+        }
+        return if (sawSample) totalTicks else null
+    }
 }

@@ -32,6 +32,7 @@ internal object LocalAudioMetadata {
         val bitrateKbps: Int? = null,
         val hasVideo: Boolean = false,
         val hasEmbeddedArt: Boolean? = null,
+        val embeddedPicture: ByteArray? = null,
         val readable: Boolean = false,
     )
 
@@ -42,6 +43,7 @@ internal object LocalAudioMetadata {
         verifyNoVideo: Boolean = false,
         includeBitrate: Boolean = false,
         includeArtworkCheck: Boolean = false,
+        extractEmbeddedPicture: Boolean = false,
     ): RetrieverTags {
         val readableFile = file?.takeIf { it.exists() && it.canRead() }
         if (readableFile == null && uriString.isNullOrBlank()) return RetrieverTags()
@@ -60,6 +62,7 @@ internal object LocalAudioMetadata {
         var bitrateKbps: Int? = null
         var hasVideo = false
         var hasEmbeddedArt: Boolean? = null
+        var embeddedPicture: ByteArray? = null
 
         val ok = runCatching {
             val retriever = MediaMetadataRetriever()
@@ -107,7 +110,10 @@ internal object LocalAudioMetadata {
                         bitrateKbps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
                             ?.toLongOrNull()?.takeIf { it > 0L }?.div(1_000L)?.toInt()
                     }
-                    if (includeArtworkCheck) {
+                    if (extractEmbeddedPicture) {
+                        embeddedPicture = retriever.embeddedPicture
+                        hasEmbeddedArt = embeddedPicture != null
+                    } else if (includeArtworkCheck) {
                         hasEmbeddedArt = retriever.embeddedPicture != null
                     }
                 }
@@ -131,6 +137,7 @@ internal object LocalAudioMetadata {
             bitrateKbps = bitrateKbps,
             hasVideo = hasVideo,
             hasEmbeddedArt = hasEmbeddedArt,
+            embeddedPicture = embeddedPicture,
             readable = ok,
         )
     }

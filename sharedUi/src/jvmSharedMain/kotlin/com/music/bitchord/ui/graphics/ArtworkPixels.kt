@@ -48,6 +48,18 @@ expect fun paletteSwatches(image: ImageBitmap, maxColors: Int, clearFilters: Boo
 
 
 /**
+ * Process-scoped predicate wired by the host app (e.g. Android's `LocalArtwork.isKnownMissing`)
+ * so every shared UI surface skips known-artless `localcover:` URIs on frame 0 without
+ * launching redundant Coil decodes, palette retries, or mesh retries.
+ */
+@Volatile
+var isKnownMissingArtwork: (String) -> Boolean = { false }
+
+/** Returns this URL only when non-blank and not already confirmed missing. */
+fun String?.takeIfKnownArtwork(): String? =
+    this?.takeIf { it.isNotBlank() && !isKnownMissingArtwork(it) }
+
+/**
  * Remembered compact list/grid artwork request: explicit [sizePx] bounds and
  * zero crossfade flash during fast scrolls. Pass [opaque] = true for opaque
  * local covers to also enable RGB_565 (half bitmap RAM on Android) while
@@ -55,14 +67,15 @@ expect fun paletteSwatches(image: ImageBitmap, maxColors: Int, clearFilters: Boo
  */
 @Composable
 fun rememberCompactArtworkRequest(url: String?, sizePx: Int, opaque: Boolean = false): ImageRequest? {
-    if (url == null) return null
+    val effectiveUrl = url.takeIfKnownArtwork() ?: return null
+    val useOpaque = opaque || effectiveUrl.startsWith("localcover:")
     val context = LocalPlatformContext.current
-    return remember(context, url, sizePx, opaque) {
+    return remember(context, effectiveUrl, sizePx, useOpaque) {
         ImageRequest.Builder(context)
-            .data(url)
+            .data(effectiveUrl)
             .size(sizePx)
             .scale(Scale.FILL)
-            .apply { if (opaque) forCompactThumbnail() else crossfade(false) }
+            .apply { if (useOpaque) forCompactThumbnail() else crossfade(false) }
             .build()
     }
 }
@@ -82,8 +95,9 @@ internal fun browseArtworkRequest(
 
 @Composable
 internal fun rememberBrowseArtworkRequest(url: String?, width: Int, height: Int = width): ImageRequest? {
+    val effectiveUrl = url.takeIfKnownArtwork() ?: return null
     val context = LocalPlatformContext.current
-    return remember(context, url, width, height) {
-        url?.let { browseArtworkRequest(context, it, width, height, crossfadeMs = 0) }
+    return remember(context, effectiveUrl, width, height) {
+        browseArtworkRequest(context, effectiveUrl, width, height, crossfadeMs = 0)
     }
 }

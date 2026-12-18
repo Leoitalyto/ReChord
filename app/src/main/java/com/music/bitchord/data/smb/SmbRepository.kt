@@ -3,6 +3,7 @@ package com.music.bitchord.data.smb
 import com.music.bitchord.data.FastAudioTagReader
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.remote.RemoteArtwork
+import com.music.bitchord.data.remote.RemoteTagMetadata
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -26,7 +27,6 @@ object SmbRepository {
 
     private const val TAG_READ_CONCURRENCY = 4
     private const val CACHE_CHECKPOINT_EVERY = 500
-    private const val UNKNOWN_ARTIST = "Unknown Artist"
 
     private data class HeaderReadResult(
         val readSucceeded: Boolean,
@@ -44,7 +44,10 @@ object SmbRepository {
         val listing = SmbClient.listLibrary().getOrThrow()
         val audio = listing.audio
         if (audio.isEmpty()) return@withContext emptyList()
-        val artByDir = listing.images.groupBy { dirKey(it.path) }
+        val artByDir = listing.images.groupBy(
+            keySelector = { dirKey(it.path) },
+            valueTransform = { streamUrl(host, share, it.path) },
+        )
         val results = arrayOfNulls<Song>(audio.size)
         val nextIndex = AtomicInteger(0)
         val newlyCached = AtomicInteger(0)
@@ -70,14 +73,13 @@ object SmbRepository {
                                 }
                                 result.tags
                             }
-                            val coverUrls = artByDir[dirKey(entry.path)].orEmpty()
-                                .map { streamUrl(host, share, it.path) }
+                            val coverUrl = RemoteArtwork.pickForTrack(dirKey(entry.path), artByDir)
                             results[idx] = mergeSmbTags(
                                 host = host,
                                 share = share,
                                 basePath = basePath,
                                 entry = entry,
-                                coverUrl = RemoteArtwork.pick(coverUrls),
+                                coverUrl = coverUrl,
                                 fastTags = fastTags,
                             )
                         }
@@ -123,69 +125,24 @@ object SmbRepository {
     ): Song {
         val fullPath = entry.path
         val ext = fullPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
-        val inferred = SmbConfig.inferPathMetadata(fullPath, basePath)
-
-        val title = fastTags?.title.cleanSmbTag() ?: inferred.title
-        val artist = fastTags?.artist.cleanSmbTag() ?: inferred.artist ?: UNKNOWN_ARTIST
-        val albumArtist = fastTags?.albumArtist.cleanSmbTag()
-            ?: inferred.albumArtist
-            ?: fastTags?.artist.cleanSmbTag()
-        val albumName = fastTags?.album.cleanSmbTag() ?: inferred.albumName
-        val trackNumber = fastTags?.trackNumber?.takeIf { it > 0 } ?: inferred.trackNumber
-        val discNumber = fastTags?.discNumber?.takeIf { it > 0 } ?: inferred.discNumber
-        val durationText = fastTags?.durationMs?.takeIf { it > 0L }?.let(::formatDuration)
-        val sr = fastTags?.sampleRateHz
-        val bps = fastTags?.bitsPerSample
-        val ch = fastTags?.channels
-        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps)
-        val genre = fastTags?.genre.cleanSmbTag()
-        val year = fastTags?.year?.takeIf { it in 1000..2999 }
-
-        return SmbConfig.songFor(host, share, fullPath, albumName = albumName).copy(
-            title = title,
-            artist = artist,
-            albumName = albumName,
-            localAlbumArtist = albumArtist,
-            trackNumber = trackNumber,
-            localDiscNumber = discNumber,
-            durationText = durationText,
-            thumbnailUrl = coverUrl,
-            sourceHiRes = hiRes,
-            localSampleRateHz = sr,
-            localBitsPerSample = bps,
-            localChannels = ch,
-            localFormat = formatLabel,
-            localFileSizeBytes = entry.size.takeIf { it > 0L },
-            localGenre = genre,
-            localYear = year,
-            localReplayGainTrackDb = fastTags?.replayGainTrackDb,
-            localReplayGainAlbumDb = fastTags?.replayGainAlbumDb,
-            localReplayGainTrackPeak = fastTags?.replayGainTrackPeak,
-            localReplayGainAlbumPeak = fastTags?.replayGainAlbumPeak,
+        val inferred = RemoteTagMetadata.inferPathMetadata(fullPath, basePath)
+        val albumName = fastTags?.album?.trim()?.takeUnless {
+            it.isEmpty() || it.equals("<unknown>", ignoreCase = true) || it.equals("null", ignoreCase = true)
+        } ?: inferred.albumName
+        return RemoteTagMetadata.mergeRemoteTags(
+            baseSong = SmbConfig.songFor(host, share, fullPath, albumName = albumName),
+            extension = ext,
+            inferred = inferred,
+            fileSizeBytes = entry.size,
+            coverUrl = coverUrl,
+            fastTags = fastTags,
+            lastModifiedMs = entry.lastModifiedMs,
         )
-    }
-
-    private fun String?.cleanSmbTag(): String? {
-        val trimmed = this?.trim() ?: return null
-        if (trimmed.isEmpty() || trimmed.equals("<unknown>", ignoreCase = true) || trimmed.equals("null", ignoreCase = true)) {
-            return null
-        }
-        return trimmed
-    }
-
-    private fun formatDuration(ms: Long): String {
-        val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
-        val hours = totalSeconds / 3600L
-        val minutes = (totalSeconds % 3600L) / 60L
-        val seconds = totalSeconds % 60L
-        return if (hours > 0L) "%d:%02d:%02d".format(Locale.US, hours, minutes, seconds)
-        else "%d:%02d".format(Locale.US, minutes, seconds)
     }
 
     private fun streamUrl(host: String, share: String, path: String): String =
         "smb://${SmbConfig.normalizeHost(host)}/${share.trim().trim('/')}/${path.trim('/')}"
 
     private fun dirKey(path: String): String =
-        path.trim('/').substringBeforeLast('/', "").lowercase(Locale.ROOT)
+        RemoteArtwork.normalizeDirKey(path.replace('\\', '/').trim('/').substringBeforeLast('/', ""))
 }

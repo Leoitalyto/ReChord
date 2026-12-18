@@ -76,6 +76,7 @@ internal class SessionPlayer(
     private val onPlayIntent: (Boolean) -> Unit,
     /** Whether an output failure left the player needing to be prepared again. */
     private val stoppedByOutput: (Player) -> Boolean,
+    private val onStationPivot: () -> Unit = {},
     private val getSubtitle: () -> String?,
 ) : ForwardingPlayer(player), CastSink {
 
@@ -578,8 +579,7 @@ internal class SessionPlayer(
     override fun seekToDefaultPosition(mediaItemIndex: Int) {
         if (locked()) return
         transportFade.cancelAndRestore(wrappedPlayer)
-        onAutoMixInterruptingIntent()
-        super.seekToDefaultPosition(mediaItemIndex)
+        seekTo(mediaItemIndex, 0L)
     }
 
     override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) {
@@ -612,36 +612,42 @@ internal class SessionPlayer(
     override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) {
         if (locked()) return
         onAutoMixInterruptingIntent()
+        crossfade.onQueueMutated(index)
         super.addMediaItems(index, mediaItems)
     }
 
     override fun addMediaItems(mediaItems: List<MediaItem>) {
         if (locked()) return
         onAutoMixInterruptingIntent()
+        crossfade.onQueueMutated(wrappedPlayer.mediaItemCount)
         super.addMediaItems(mediaItems)
     }
 
     override fun removeMediaItem(index: Int) {
         if (locked()) return
         onAutoMixInterruptingIntent()
+        crossfade.onQueueMutated(index)
         super.removeMediaItem(index)
     }
 
     override fun removeMediaItems(fromIndex: Int, toIndex: Int) {
         if (locked()) return
         onAutoMixInterruptingIntent()
+        crossfade.onQueueMutated(fromIndex)
         super.removeMediaItems(fromIndex, toIndex)
     }
 
     override fun moveMediaItem(currentIndex: Int, newIndex: Int) {
         if (locked()) return
         onAutoMixInterruptingIntent()
+        crossfade.onQueueMutated(minOf(currentIndex, newIndex))
         super.moveMediaItem(currentIndex, newIndex)
     }
 
     override fun moveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int) {
         if (locked()) return
         onAutoMixInterruptingIntent()
+        crossfade.onQueueMutated(minOf(fromIndex, newIndex))
         super.moveMediaItems(fromIndex, toIndex, newIndex)
     }
 
@@ -652,12 +658,14 @@ internal class SessionPlayer(
     ) {
         if (locked()) return
         onAutoMixInterruptingIntent()
+        crossfade.onQueueMutated(fromIndex)
         super.replaceMediaItems(fromIndex, toIndex, mediaItems)
     }
 
     override fun clearMediaItems() {
         if (locked()) return
         onAutoMixInterruptingIntent()
+        crossfade.onQueueMutated(0)
         super.clearMediaItems()
     }
 
@@ -700,6 +708,7 @@ internal class SessionPlayer(
             mediaItemIndex,
             positionMs = positionMs,
             play = false,
+            onStationPivot = onStationPivot,
         )
     }
 

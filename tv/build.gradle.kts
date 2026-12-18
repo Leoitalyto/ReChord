@@ -42,22 +42,9 @@ val listenTogetherServer: String = (
         ?: "https://bitchord-listen-together.onrender.com"
     ).trim().trimEnd('/')
 
-/*
- * Bump this by hand before cutting each sideloaded test build ("beta2",
- * "beta3", ...) and blank it out before cutting the real release. Marks the
- * versionName below as a pre-release: AppUpdateChecker.isNewer() treats any
- * "-suffix" as older than a clean release of the same number, so testers
- * still get the update prompt once the matching tag is actually published.
- *
- * Applied to release builds as well as debug ones, and that is the whole
- * point of it. A sideloaded beta is a *release* build — signed with the real
- * key, installed over the real package — so leaving the marker off it is
- * exactly the case that strands a tester: their build calls itself 1.6.1,
- * the published 1.6.1 then matches it, isNewer() says no, and no prompt ever
- * comes. Blanking this line is the one step that turns a beta into a release,
- * so it is the one place to get right.
- */
-val betaSuffix = ""
+// Shared version properties from root build.gradle.kts so TV stays in lockstep with phone.
+val betaSuffix = rootProject.extra["bitchordBetaSuffix"] as String
+val isCiPreview = providers.gradleProperty("bitchord.tvPreview").orNull == "true"
 
 android {
     namespace = "com.music.bitchord"
@@ -72,8 +59,8 @@ android {
         // Haze falls back to a translucent scrim below that.
         minSdk = 26
         targetSdk = 36
-        versionCode = 39
-        versionName = "1.9.1"
+        versionCode = rootProject.extra["bitchordVersionCode"] as Int
+        versionName = rootProject.extra["bitchordVersionName"] as String
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -89,6 +76,15 @@ android {
         // the updater installs the TV app here, never the phone app. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"ReChordTV-\"")
+        // The phone sources compiled here read these too. Empty Firebase values
+        // keep the Giradischi unlock off on TV, which has no Giradischi skin.
+        for (key in listOf("FIREBASE_PROJECT_ID", "FIREBASE_API_KEY", "GOOGLE_WEB_CLIENT_ID")) {
+            buildConfigField("String", key, "\"\"")
+        }
+        val updateRepo = providers.environmentVariable("GITHUB_REPOSITORY").orNull
+            ?.takeIf { Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+").matches(it) }
+            ?: "Leoitalyto/ReChord"
+        buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         // Set by the Preview CI to the run number so a tester can tell builds
         // apart; empty for every other build. Not part of versionName.
         buildConfigField("String", "BUILD_NUMBER", "\"${providers.gradleProperty("bitchord.buildNumber").orNull.orEmpty().filter { it.isDigit() }}\"")
@@ -149,6 +145,16 @@ android {
     }
 
     signingConfigs {
+        // One persistent debug certificate for repeatable TV Preview APK updates.
+        if (isCiPreview) {
+            getByName("debug") {
+                storeFile = rootProject.file("ci-debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+
         // Both halves have to be there, not just the properties file: it *names*
         // the keystore rather than containing it, and both are gitignored
         // separately, so a checkout can easily end up with the one and not the
@@ -194,9 +200,15 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "../app/proguard-rules.pro"
             )
-            // Null without a keystore to sign with: fallback to debug signing
-            // so the release build is fully R8 optimized and directly installable.
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // Null without a keystore to sign with so release builds never silently
+            // ship debug-signed. CI TV Preview builds (-Pbitchord.tvPreview=true)
+            // sign devRelease with the persistent Preview keystore for in-place updates.
+            signingConfig = signingConfigs.findByName("release")
+                ?: if (isCiPreview) {
+                    signingConfigs.getByName("debug")
+                } else {
+                    null
+                }
         }
         /*
          * The release build, installable next to the dev and prod apps: same R8,
@@ -221,6 +233,8 @@ android {
         resources {
             // SMBJ's BouncyCastle and jspecify both ship this descriptor.
             excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            // The three BouncyCastle jars (bcprov, bcutil, bcpkix) ship one licence between them.
+            pickFirsts += setOf("META-INF/LICENSE.md", "META-INF/LICENSE.txt", "META-INF/NOTICE.md")
             excludes += setOf(
                 "org/bouncycastle/pqc/**",
                 "org/bouncycastle/x509/CertPathReviewerMessages*.properties",
@@ -310,6 +324,12 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     // ProcessLifecycleOwner: whether the app is on screen, for the open-app count.
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+    // Needed to compile the phone's Giradischi unlock (com.music.bitchord.premium).
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    // Installs app/src/main/baseline-prof.txt into ART on sideloaded APKs too.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // The scheduled check behind "Keep playlists updated"; see PlaylistSync.
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.core:core-ktx:1.15.0")
@@ -448,6 +468,9 @@ dependencies {
     implementation("com.google.android.gms:play-services-auth:21.3.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Android's org.json is a stub in JVM unit tests, so stored playlist JSON
+    // would read back as empty instead of exercising the real parser.
+    testImplementation("org.json:json:20240303")
     // A real HTTP server for the addon tests. The addon protocol is entirely
     // "what does this app send, and what does it do with what comes back", and
     // a hand-rolled fake of the client would be a test of the fake. Pinned to
@@ -482,10 +505,10 @@ val verifyDevInstall = tasks.register("verifyDevInstall") {
             .drop(1)
             .mapNotNull { line -> line.split('\t').takeIf { it.size == 2 && it[1] == "device" }?.get(0) }
         serials.forEach { serial ->
-            logger.lifecycle("verifyDevInstall: compiling com.dev.bitchord on $serial")
+            logger.lifecycle("verifyDevInstall: compiling com.rechord.preview.tv on $serial")
             ProcessBuilder(
                 adbPath, "-s", serial, "shell", "cmd", "package", "compile",
-                "-m", "verify", "-f", "com.dev.bitchord",
+                "-m", "verify", "-f", "com.rechord.preview.tv",
             ).inheritIO().start().waitFor()
         }
     }

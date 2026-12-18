@@ -11,6 +11,7 @@ import {
   BACK_RESTARTS_AFTER_SEC,
   buildContextQueue,
   buildOneOffQueue,
+  isManualQueueTier,
   playedUserQueueIndices,
   sectionedOrder,
   shuffledStartingOrder,
@@ -654,7 +655,8 @@ function positions(queue: readonly QueueEntry[]): Map<string, number> {
 function insertUser(tracks: Track[], source: QueueSource | null, isNext: boolean) {
   if (!tracks.length) return;
   const { queue, index } = usePlayer.getState();
-  const entries = tracks.map((t) => asEntry(t, 'user', source));
+  const tier: QueueTier = isNext ? 'user' : 'append';
+  const entries = tracks.map((t) => asEntry(t, tier, source));
   if (index < 0) {
     usePlayer.setState({ queue: entries });
     void startAt(0);
@@ -726,7 +728,7 @@ function planNext(auto: boolean): NextPlan | null {
     // Round again: the hand-queued tracks have had their turn; the context repeats.
     const tiers = queue.map((e) => e.tier);
     const played = new Set(playedUserQueueIndices(tiers, index));
-    const kept = queue.filter((e, i) => !played.has(i) && (e.tier !== 'user' || i > index));
+    const kept = queue.filter((e, i) => !played.has(i) && (!isManualQueueTier(e.tier) || i > index));
     return kept.length ? { kind: 'index', queue: kept, index: 0 } : null;
   }
   return null;

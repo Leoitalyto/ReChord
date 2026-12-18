@@ -1137,7 +1137,7 @@ private fun SaveEqualizerPresetDialog(
 }
 
 @Composable
-private fun EqualizerMode.localizedLabel(): String = stringResource(
+internal fun EqualizerMode.localizedLabel(): String = stringResource(
     when (this) {
         EqualizerMode.DYNAMIC -> R.string.equalizer_dynamic
         EqualizerMode.MANUAL -> R.string.equalizer_manual
@@ -1145,7 +1145,7 @@ private fun EqualizerMode.localizedLabel(): String = stringResource(
 )
 
 @Composable
-private fun EqualizerPreset.localizedLabel(): String = stringResource(
+internal fun EqualizerPreset.localizedLabel(): String = stringResource(
     when (this) {
         EqualizerPreset.FLAT -> R.string.eq_preset_flat
         EqualizerPreset.ACOUSTIC -> R.string.eq_preset_acoustic

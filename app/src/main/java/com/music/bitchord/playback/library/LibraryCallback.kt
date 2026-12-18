@@ -23,6 +23,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.music.bitchord.R
+import com.music.bitchord.auth.SignedIn
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.OfflinePlaylists
@@ -33,7 +34,10 @@ import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.TrackMutationTarget
 import com.music.bitchord.data.model.isUnresolvedSpotify
+import com.music.bitchord.data.model.resolveMutationTarget
+import com.music.bitchord.data.settings.AppMode
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.playback.ACTION_BEGIN_RADIO_QUEUE
@@ -42,6 +46,7 @@ import com.music.bitchord.playback.ACTION_COMMIT_RADIO_QUEUE
 import com.music.bitchord.playback.ACTION_PRUNE_ARTIST_AUTOPLAY
 import com.music.bitchord.playback.ACTION_QUEUE_CLEAR_WITH_UNDO
 import com.music.bitchord.playback.ACTION_QUEUE_DRAG
+import com.music.bitchord.playback.ACTION_QUEUE_MOVE_ITEM
 import com.music.bitchord.playback.ACTION_QUEUE_MOVE_TO_USER
 import com.music.bitchord.playback.ACTION_QUEUE_REMOVE_ENTRIES_WITH_UNDO
 import com.music.bitchord.playback.ACTION_QUEUE_REMOVE_WITH_UNDO
@@ -51,6 +56,19 @@ import com.music.bitchord.playback.ACTION_REFRESH_AUTOPLAY_MODE
 import com.music.bitchord.playback.ACTION_REVERT_TO_ORIGINAL
 import com.music.bitchord.playback.ACTION_START_BOUNDED_CONTEXT
 import com.music.bitchord.playback.ACTION_START_STATION
+import com.music.bitchord.playback.ACTION_SYNC_PLAYLIST_QUEUE_EDIT
+import com.music.bitchord.playback.EXTRA_CANONICAL_INDEX
+import com.music.bitchord.playback.EXTRA_CONTEXT_CYCLE_ID
+import com.music.bitchord.playback.EXTRA_PLAYBACK_SOURCE
+import com.music.bitchord.playback.EXTRA_PLAYBACK_SOURCE_ID
+import com.music.bitchord.playback.EXTRA_PLAYBACK_SOURCE_TYPE
+import com.music.bitchord.playback.EXTRA_QUEUE_ENTRY_ID
+import com.music.bitchord.playback.EXTRA_QUEUE_MOVE_FROM
+import com.music.bitchord.playback.EXTRA_QUEUE_MOVE_TO
+import com.music.bitchord.playback.EXTRA_QUEUE_TIER
+import com.music.bitchord.playback.EXTRA_RADIO_NAME
+import com.music.bitchord.playback.queue.applyPlaylistQueueSync
+import com.music.bitchord.playback.queue.moveQueueItemSynchronized
 import com.music.bitchord.playback.ACTION_SWAP_TO_VERSION
 import com.music.bitchord.playback.ACTION_SWAP_VERSION
 import com.music.bitchord.playback.ACTION_TOGGLE_AUTOPLAY
@@ -202,6 +220,8 @@ internal class LibraryCallback(
             .add(SessionCommands.queueRemoveEntriesUndoCommand)
             .add(SessionCommands.queueClearUndoCommand)
             .add(SessionCommands.queueUndoCommand)
+            .add(SessionCommands.queueMoveItemCommand)
+            .add(SessionCommands.syncPlaylistQueueEditCommand)
             .build()
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
             .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
@@ -262,6 +282,29 @@ internal class LibraryCallback(
                     queue.queueMoveMutex.withLock {
                         SessionResult(
                             if (queue.replayFromHistory(replayArgs)) SessionResult.RESULT_SUCCESS
+                            else SessionError.ERROR_INVALID_STATE,
+                        )
+                    }
+                }
+            }
+            ACTION_QUEUE_MOVE_ITEM -> {
+                val from = args.getInt(EXTRA_QUEUE_MOVE_FROM, -1)
+                val to = args.getInt(EXTRA_QUEUE_MOVE_TO, -1)
+                return scope.future {
+                    queue.queueMoveMutex.withLock {
+                        SessionResult(
+                            if (queue.moveQueueItemSynchronized(from, to)) SessionResult.RESULT_SUCCESS
+                            else SessionError.ERROR_INVALID_STATE,
+                        )
+                    }
+                }
+            }
+            ACTION_SYNC_PLAYLIST_QUEUE_EDIT -> {
+                val syncArgs = Bundle(args)
+                return scope.future {
+                    queue.queueMoveMutex.withLock {
+                        SessionResult(
+                            if (queue.applyPlaylistQueueSync(syncArgs)) SessionResult.RESULT_SUCCESS
                             else SessionError.ERROR_INVALID_STATE,
                         )
                     }
@@ -374,12 +417,14 @@ internal class LibraryCallback(
                 ?.takeIf(host::canLike)
                 ?.let { item ->
                     val song = item.toSong()
-                    if (song.localUri != null) {
-                        // On the device and nowhere else: nothing to
-                        // reconcile, and the button follows [OfflinePlaylists.liked].
-                        OfflinePlaylists.toggleLike(song)
-                    } else {
-                        host.toggleFavorite(item.mediaId)
+                    val target = song.resolveMutationTarget(
+                        signedIn = SignedIn.state(context).value,
+                        localOnlyMode = AppSettings.appMode.value == AppMode.LOCAL_ONLY,
+                    )
+                    when (target) {
+                        TrackMutationTarget.OFFLINE -> OfflinePlaylists.toggleLike(song)
+                        TrackMutationTarget.YOUTUBE -> host.toggleFavorite(item.mediaId)
+                        TrackMutationTarget.NONE -> Unit
                     }
                 }
             else -> return Futures.immediateFuture(
@@ -716,7 +761,14 @@ internal class LibraryCallback(
         // with nothing queued, which has no use for the whole collection.
         val downloaded = Downloads.getDownloadedSongs(context)
         if (downloaded.isNotEmpty()) {
-            val items = downloaded.take(BoundedQueuePlanner.MAX_PHYSICAL_CONTEXT).map { it.toMediaItem() }
+            val downloadsTitle = context.getString(com.music.bitchord.R.string.downloads)
+            val items = downloaded.take(BoundedQueuePlanner.MAX_PHYSICAL_CONTEXT).map { song ->
+                song.copy(
+                    playbackSource = song.playbackSource ?: downloadsTitle,
+                    playbackSourceType = song.playbackSourceType ?: com.music.bitchord.data.model.PlaybackSourceType.BROWSE,
+                    playbackSourceId = song.playbackSourceId ?: "local:downloads",
+                ).toMediaItem()
+            }
             return@future MediaSession.MediaItemsWithStartPosition(
                 ImmutableList.copyOf(items),
                 0,
@@ -727,7 +779,14 @@ internal class LibraryCallback(
         // 3. Fallback to device local music
         val localSongs = LocalMediaRepository.getLocalMusic(context)
         if (localSongs.isNotEmpty()) {
-            val items = localSongs.take(BoundedQueuePlanner.MAX_PHYSICAL_CONTEXT).map { it.toMediaItem() }
+            val localTitle = context.getString(com.music.bitchord.R.string.local_music)
+            val items = localSongs.take(BoundedQueuePlanner.MAX_PHYSICAL_CONTEXT).map { song ->
+                song.copy(
+                    playbackSource = song.playbackSource ?: localTitle,
+                    playbackSourceType = song.playbackSourceType ?: com.music.bitchord.data.model.PlaybackSourceType.BROWSE,
+                    playbackSourceId = song.playbackSourceId ?: "local:all",
+                ).toMediaItem()
+            }
             return@future MediaSession.MediaItemsWithStartPosition(
                 ImmutableList.copyOf(items),
                 0,
@@ -996,7 +1055,7 @@ internal class LibraryCallback(
                     resolved.add(playable.buildUpon().setMediaMetadata(item.mediaMetadata).build())
                 }
                 remembered != null -> {
-                    resolved.add(remembered.toMediaItem())
+                    resolved.add(mergeIncomingQueueExtras(remembered.toMediaItem(), item))
                 }
                 item.localConfiguration != null -> {
                     resolved.add(item)
@@ -1007,9 +1066,19 @@ internal class LibraryCallback(
                     if (videoId.isNotEmpty() && !videoId.startsWith("http")) {
                         val cached = songCache[videoId]
                         if (cached != null) {
-                            resolved.add(cached.toMediaItem())
+                            resolved.add(mergeIncomingQueueExtras(cached.toMediaItem(), item))
                         } else {
-                            resolved.add(Song(videoId = videoId, title = item.mediaMetadata.title?.toString() ?: "Track", artist = item.mediaMetadata.artist?.toString() ?: "Artist", thumbnailUrl = null).toMediaItem())
+                            resolved.add(
+                                mergeIncomingQueueExtras(
+                                    Song(
+                                        videoId = videoId,
+                                        title = item.mediaMetadata.title?.toString() ?: "Track",
+                                        artist = item.mediaMetadata.artist?.toString() ?: "Artist",
+                                        thumbnailUrl = null,
+                                    ).toMediaItem(),
+                                    item,
+                                ),
+                            )
                         }
                     } else {
                         resolved.add(item.buildUpon().setUri(uri).build())
@@ -1017,10 +1086,44 @@ internal class LibraryCallback(
                 }
                 else -> {
                     val song = if (item.mediaMetadata.title.isNullOrBlank()) catalog.findBrowseSong(id) else null
-                    resolved.add((song ?: item.toSong()).toMediaItem())
+                    resolved.add(mergeIncomingQueueExtras((song ?: item.toSong()).toMediaItem(), item))
                 }
             }
         }
         return if (resolved.isEmpty()) mediaItems else resolved
+    }
+
+    /**
+     * Preserves queue-tier, immutable entry-id, canonical index, repeat cycle, and source extras
+     * supplied by the caller when resolving a MediaItem via [songCache] or browse catalog.
+     */
+    private fun mergeIncomingQueueExtras(base: MediaItem, incoming: MediaItem): MediaItem {
+        val incomingExtras = incoming.mediaMetadata.extras ?: return base
+        val merged = Bundle(base.mediaMetadata.extras ?: Bundle.EMPTY)
+        var changed = false
+        fun copyString(key: String) {
+            if (incomingExtras.containsKey(key)) {
+                val value = incomingExtras.getString(key)
+                if (value != null) merged.putString(key, value) else merged.remove(key)
+                changed = true
+            }
+        }
+        copyString(EXTRA_QUEUE_TIER)
+        copyString(EXTRA_QUEUE_ENTRY_ID)
+        copyString(EXTRA_PLAYBACK_SOURCE)
+        copyString(EXTRA_PLAYBACK_SOURCE_TYPE)
+        copyString(EXTRA_PLAYBACK_SOURCE_ID)
+        copyString(EXTRA_RADIO_NAME)
+        if (incomingExtras.containsKey(EXTRA_CANONICAL_INDEX)) {
+            merged.putInt(EXTRA_CANONICAL_INDEX, incomingExtras.getInt(EXTRA_CANONICAL_INDEX))
+            changed = true
+        }
+        if (incomingExtras.containsKey(EXTRA_CONTEXT_CYCLE_ID)) {
+            merged.putLong(EXTRA_CONTEXT_CYCLE_ID, incomingExtras.getLong(EXTRA_CONTEXT_CYCLE_ID))
+            changed = true
+        }
+        if (!changed) return base
+        val patchedMeta = base.mediaMetadata.buildUpon().setExtras(merged).build()
+        return base.buildUpon().setMediaMetadata(patchedMeta).build()
     }
 }

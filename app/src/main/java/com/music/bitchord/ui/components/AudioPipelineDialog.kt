@@ -486,10 +486,13 @@ fun AudioPipelineDialog(
             val loudnessGainText = when {
                 !anyLoudnessEnabled -> stringResource(R.string.off)
                 outputStatus.loudnessGainDb == null -> "—"
-                else -> stringResource(
-                    R.string.loudness_gain_db,
-                    "%+.1f".format(Locale.ROOT, outputStatus.loudnessGainDb),
-                )
+                else -> {
+                    val base = stringResource(
+                        R.string.loudness_gain_db,
+                        "%+.1f".format(Locale.ROOT, outputStatus.loudnessGainDb),
+                    )
+                    outputStatus.loudnessSource?.takeIf { it.isNotBlank() }?.let { "$base · $it" } ?: base
+                }
             }
             val loudnessMeasuredText = outputStatus.loudnessLufs?.let {
                 stringResource(R.string.loudness_lufs, "%+.1f".format(Locale.ROOT, it))

@@ -16,6 +16,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -184,35 +185,44 @@ private fun AudioRouting.Device.toOutputDevice() = AudioOutputDevice(
 private val SETTLE_MS = longArrayOf(350L, 1_200L, 2_500L)
 
 /**
- * Opens the output picker, asking for the Bluetooth permission the first time.
+ * Opens the output picker, asking once on Android 12+ for `BLUETOOTH_CONNECT`
+ * so paired Bluetooth headsets can show their friendly names.
  *
- * The permission is for names, not for switching: without it the framework
- * reports a paired headset generically, and a picker whose rows all read
- * "Bluetooth" is worse than no picker. So a refusal keeps the drawer shut
- * rather than opening a list that cannot say what anything is.
- *
- * Asked on the tap rather than at startup — nobody can judge a request for
- * nearby devices out of the blue, and everybody can judge one that arrives the
- * moment they ask where the music is playing.
- *
- * One consequence worth knowing: Android answers a permanently-denied request
- * immediately and silently, so for somebody who has denied it twice the
- * headphones glyph does nothing. That is this design, not a bug — the way back
- * is the app's own settings page in Android.
+ * The permission is only for reading friendly Bluetooth device names/icons —
+ * Phone Speaker, Wired Headphones, USB DACs, Cast, Audio Pipeline, and Listen
+ * Together all work without it (and `AudioRouting` falls back safely to a
+ * generic "Bluetooth" label). Whether the user allows or denies the one-time
+ * prompt, the picker still opens immediately so the button is never dead.
  */
 @Composable
 internal fun rememberAndroidOutputPicker(onOpen: () -> Unit): () -> Unit {
     val context = LocalContext.current
+    val latestOnOpen by rememberUpdatedState(onOpen)
     val ask = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { granted -> if (granted) onOpen() }
+    ) { _ -> latestOnOpen() }
     return {
-        if (bluetoothNamesAllowed(context)) onOpen() else ask.launch(BLUETOOTH_CONNECT)
+        val prefs = context.getSharedPreferences(PERMISSION_PROMPTS_PREFS, Context.MODE_PRIVATE)
+        val alreadyAsked = prefs.getBoolean(KEY_BLUETOOTH_CONNECT_ASKED, false)
+        if (shouldPromptBluetoothConnect(Build.VERSION.SDK_INT, bluetoothNamesAllowed(context), alreadyAsked)) {
+            prefs.edit().putBoolean(KEY_BLUETOOTH_CONNECT_ASKED, true).apply()
+            ask.launch(BLUETOOTH_CONNECT)
+        } else {
+            latestOnOpen()
+        }
     }
 }
 
+internal fun shouldPromptBluetoothConnect(
+    sdkInt: Int,
+    hasPermission: Boolean,
+    alreadyAsked: Boolean,
+): Boolean = sdkInt >= Build.VERSION_CODES.S && !hasPermission && !alreadyAsked
+
 private fun bluetoothNamesAllowed(context: Context): Boolean =
-    Build.VERSION.SDK_INT < 31 ||
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
         ContextCompat.checkSelfPermission(context, BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
 private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
+private const val PERMISSION_PROMPTS_PREFS = "bitchord_permission_prompts"
+private const val KEY_BLUETOOTH_CONNECT_ASKED = "bluetooth_connect_asked"

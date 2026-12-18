@@ -539,7 +539,7 @@ internal fun MiniPlayerArtwork(
         autoMixArtwork(model, modifier)
     } else {
         AsyncImage(
-            model = model,
+            model = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(model, ROW_ART_PX),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             onState = { state ->

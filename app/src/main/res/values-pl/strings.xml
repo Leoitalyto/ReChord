@@ -1585,6 +1585,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">Interaktywne teksty</string>
     <string name="poster_interactive_lyrics_subtitle">Pokaż ekspresyjne animowane teksty na ekranie Poster</string>
+    <string name="poster_animated_artwork">Animowana okładka</string>
+    <string name="poster_animated_artwork_subtitle">Odtwarzaj animowane okładki i Spotify Canvas wewnątrz okładki Poster</string>
     <string name="find_a_playlist">Znajdź playlistę</string>
     <string name="no_playlists_match">Brak playlist pasujących do „%1$s”</string>
     <string name="hide_lyrics_preview">Ukryj tekst</string>
@@ -1693,6 +1695,10 @@
     <string name="spatial_audio_on_subtitle">Dźwięk przestrzenny jest WŁĄCZONY</string>
     <string name="auto_romanize_lyrics">Automatyczna romanizacja tekstów</string>
     <string name="auto_romanize_lyrics_subtitle">Automatycznie pokazuj wymowę w alfabecie łacińskim dla tekstów niełacińskich</string>
+    <string name="auto_translate_lyrics">Automatyczne tłumaczenie tekstów</string>
+    <string name="auto_translate_lyrics_subtitle">Automatycznie tłumacz teksty w językach obcych po wczytaniu</string>
+    <string name="swap_translated_lyrics">Zamień tłumaczone teksty</string>
+    <string name="swap_translated_lyrics_subtitle">Pokaż przetłumaczone lub zromanizowane teksty jako główne, a oryginał poniżej</string>
     <string name="local_setup_title">Skanuj lokalną muzykę</string>
     <string name="local_setup_subtitle">Wybierz skanowanie wszystkich folderów audio lub wskaż konkretne foldery.</string>
     <string name="local_search_all_folders">Szukaj we wszystkich folderach</string>
@@ -1789,6 +1795,13 @@
     <string name="sort_duration">Czas trwania</string>
     <string name="sort_sample_rate_label">Częstotliwość</string>
     <string name="sort_track_count">Liczba utworów</string>
+    <string name="sort_folder_path">Ścieżka folderu</string>
+    <string name="sort_file_size">Rozmiar pliku</string>
+    <string name="local_ignore_articles_title">Ignoruj rodzajniki na początku</string>
+    <string name="local_ignore_articles_subtitle">Jak traktować \"The\", \"A\" i \"An\" podczas sortowania lokalnej muzyki</string>
+    <string name="local_ignore_articles_off">Wył.</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">Płyta %1$d</string>
     <string name="local_open_folder">Otwórz folder</string>
     <string name="export_playlist">Eksportuj playlistę (.m3u8)</string>
@@ -1809,7 +1822,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -2030,4 +2047,10 @@
     <string name="drive_over_cellular">Synchronizuj przez dane komórkowe</string>
     <string name="drive_over_cellular_subtitle">Gdy wyłączone, automatyczne synchronizacje czekają na Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Usuń z kolejki</string>
+    <string name="tape_deck_appearance">Wygląd magnetofonu</string>
+    <string name="tape_deck_whole_reels">Całe szpule w poziomie</string>
+    <string name="tape_deck_whole_reels_subtitle">W poziomie pokazuje obie szpule w całości zamiast przyciętych przez krawędzie ekranu</string>
+    <string name="tape_deck_reels_level">Ustaw szpule obok siebie</string>
+    <string name="tape_deck_reels_level_subtitle">Ustawia całe szpule na tej samej wysokości zamiast przesuniętych</string>
 </resources>

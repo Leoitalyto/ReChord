@@ -49,7 +49,6 @@ import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.TvSettings
 import com.music.bitchord.ui.MainViewModel
 import com.music.bitchord.ui.tv.TvAppMark
-import com.music.bitchord.ui.tv.audio.TvSpatialAudioEngine
 import com.music.bitchord.ui.tv.components.TvButton
 import com.music.bitchord.ui.tv.components.TvListRow
 import com.music.bitchord.ui.tv.components.tvClick
@@ -243,7 +242,7 @@ private fun TvPreferencesStep(onContinue: () -> Unit) {
     val lyrics by AppSettings.syncedLyrics.collectAsState()
     val canvas by AppSettings.animatedCanvas.collectAsState()
     val automix by AppSettings.smartFadeEnabled.collectAsState()
-    val spatial by TvSettings.spatialAudioEnabled.collectAsState()
+    val spatial by AppSettings.spatialAudio.collectAsState()
 
     TvSetupPage(
         title = "Listening",
@@ -272,10 +271,7 @@ private fun TvPreferencesStep(onContinue: () -> Unit) {
                 TvListRow(
                     title = "Spatial Audio",
                     value = if (spatial) "On" else "Off",
-                    onClick = {
-                        TvSettings.setSpatialAudioEnabled(!spatial)
-                        TvSpatialAudioEngine.setEnabled(!spatial)
-                    },
+                    onClick = { AppSettings.setSpatialAudio(!spatial) },
                 )
             }
         },

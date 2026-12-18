@@ -899,6 +899,17 @@ object AudioCache {
             val art = field(META_ART) ?: noted?.thumbnailUrl
                 ?: mediaId.takeIf { SourceRegistry.parseTrackKey(it) == null }
                     ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+            val formatLine = listOfNotNull(
+                origin.label,
+                formatBytes(bytes),
+                appContext.getString(R.string.cached_song_partial).takeUnless { complete },
+            ).joinToString(" · ")
+            val (parsedSr, parsedBps) = com.music.bitchord.download.Downloads.parseDownloadFormatSpecs(origin.label)
+            val sr = noted?.localSampleRateHz ?: parsedSr
+            val bps = noted?.localBitsPerSample ?: parsedBps
+            val fmt = noted?.localFormat
+            val hiRes = noted?.sourceHiRes == true ||
+                (fmt != null && com.music.bitchord.data.FastAudioTagReader.isHiResAudio(fmt, sr, bps, fmt))
             CachedSong(
                 song = Song(
                     videoId = mediaId,
@@ -910,12 +921,13 @@ object AudioCache {
                     // The row's second line: where the copy came from, what
                     // it costs on disk, and — when only part of it is there —
                     // that it will need a connection to play to the end.
-                    downloadFormat = listOfNotNull(
-                        origin.label,
-                        formatBytes(bytes),
-                        appContext.getString(R.string.cached_song_partial).takeUnless { complete },
-                    ).joinToString(" · "),
+                    downloadFormat = formatLine,
                     localDateAddedSeconds = lastUsed / 1000,
+                    localSampleRateHz = sr,
+                    localBitsPerSample = bps,
+                    localFormat = fmt,
+                    localFileSizeBytes = bytes.takeIf { it > 0L },
+                    sourceHiRes = hiRes,
                 ),
                 origin = origin,
                 bytes = bytes,

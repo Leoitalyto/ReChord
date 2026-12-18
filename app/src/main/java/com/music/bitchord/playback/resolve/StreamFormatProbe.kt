@@ -62,11 +62,11 @@ internal class Measured(
  * without it.
  */
 internal fun Format.measure(): Measured {
-    val streamInfo = flacStreamInfo()
+    val streamInfo = flacStreamInfo() ?: alacStreamInfo()
     // The renderer's PCM encoding first: it is the one that would show a
     // 24-bit master being truncated on the way to the sink, which is the
-    // whole reason the figure is on screen. STREAMINFO describes the file,
-    // so it can only answer what the file holds.
+    // whole reason the figure is on screen. STREAMINFO/ALACSpecificConfig describes
+    // the file, so it can only answer what the file holds.
     //
     // Float is the exception, and has to be, because it is a carrier
     // rather than a measurement. `MediaCodecAudioRenderer.getMediaFormat`
@@ -85,8 +85,8 @@ internal fun Format.measure(): Measured {
     )
 }
 
-/** Sample rate, channel count and bit depth as a FLAC STREAMINFO block states them. */
-private class FlacStreamInfo(val sampleRateHz: Int, val channels: Int, val bitDepth: Int)
+/** Sample rate, channel count and bit depth as a FLAC STREAMINFO or ALAC magic cookie states them. */
+private class LosslessStreamInfo(val sampleRateHz: Int, val channels: Int, val bitDepth: Int)
 
 /**
  * The STREAMINFO block carried in this format's initialization data, for a
@@ -99,7 +99,7 @@ private class FlacStreamInfo(val sampleRateHz: Int, val channels: Int, val bitDe
  * looking for the header itself: a metadata block type of 0 (STREAMINFO)
  * followed by a 24-bit length of 34.
  */
-private fun Format.flacStreamInfo(): FlacStreamInfo? {
+private fun Format.flacStreamInfo(): LosslessStreamInfo? {
     if (sampleMimeType != MimeTypes.AUDIO_FLAC) return null
     val data = initializationData.firstOrNull() ?: return null
     fun byteAt(i: Int) = data[i].toInt() and 0xFF
@@ -121,7 +121,33 @@ private fun Format.flacStreamInfo(): FlacStreamInfo? {
     val sampleRate = (at(10) shl 12) or (at(11) shl 4) or (at(12) shr 4)
     val channels = ((at(12) shr 1) and 0x07) + 1
     val bitDepth = (((at(12) and 0x01) shl 4) or (at(13) shr 4)) + 1
-    return FlacStreamInfo(sampleRate, channels, bitDepth).takeIf { sampleRate > 0 }
+    return LosslessStreamInfo(sampleRate, channels, bitDepth).takeIf { sampleRate > 0 }
+}
+
+/**
+ * The ALACSpecificConfig magic cookie carried in initializationData for an
+ * ALAC stream (either 24-byte raw config, 28-byte version/flags + config,
+ * or 36-byte full `alac` atom). Allows 24-bit/44.1 kHz ALAC decoded to
+ * `PCM_FLOAT` by FFmpeg to report accurate source bit depth.
+ */
+private fun Format.alacStreamInfo(): LosslessStreamInfo? {
+    if (sampleMimeType != MimeTypes.AUDIO_ALAC) return null
+    val data = initializationData.firstOrNull() ?: return null
+    val body = when {
+        data.size >= 36 && String(data, 4, 4, Charsets.US_ASCII) == "alac" -> 12
+        data.size >= 32 && String(data, 4, 4, Charsets.US_ASCII) == "alac" -> 8
+        data.size == 28 && data[0] == 0.toByte() && data[1] == 0.toByte() &&
+            data[2] == 0.toByte() && data[3] == 0.toByte() -> 4
+        data.size >= 24 -> 0
+        else -> return null
+    }
+    if (data.size < body + 24) return null
+    fun at(i: Int) = data[body + i].toInt() and 0xFF
+    val bitDepth = at(5)
+    val channels = at(9)
+    val sampleRate = (at(20) shl 24) or (at(21) shl 16) or (at(22) shl 8) or at(23)
+    if (sampleRate !in 8_000..768_000 || bitDepth !in 8..64 || channels !in 1..16) return null
+    return LosslessStreamInfo(sampleRate, channels, bitDepth)
 }
 
 /**

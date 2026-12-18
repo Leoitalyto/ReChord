@@ -80,6 +80,7 @@ class CastPlayback(
     private val localPlayer: () -> ExoPlayer?,
     private val resolve: suspend (MediaItem) -> CastStream?,
     private val say: (Int) -> Unit,
+    private val onStationPivot: () -> Unit = {},
 ) : RemoteSpeaker {
     override var sink: CastSink? = null
 
@@ -417,10 +418,29 @@ class CastPlayback(
         val itemId = status.currentItemId
         if (itemId != MediaQueueItem.INVALID_ITEM_ID && itemId != lastItemId) {
             lastItemId = itemId
-            val mediaId = status.getQueueItemById(itemId)?.mediaId()
+            val remoteItem = status.getQueueItemById(itemId)
+            val mediaId = remoteItem?.mediaId()
+            val entryId = remoteItem?.entryId()
             val player = localPlayer()
-            if (mediaId != null && player != null && player.currentMediaItem?.mediaId != mediaId) {
-                indexOfMediaId(player, mediaId)?.let { player.seekTo(it, 0L) }
+            if (mediaId != null && player != null &&
+                (player.currentMediaItem?.mediaId != mediaId ||
+                    (entryId != null && player.currentMediaItem?.mediaMetadata?.extras?.getString(com.music.bitchord.playback.EXTRA_QUEUE_ENTRY_ID) != entryId))
+            ) {
+                indexOfQueueItem(player, mediaId, entryId)?.let { target ->
+                    // Natural advance to the immediate next row must stay a plain seek so an
+                    // AutoPlay track isn't promoted into a station pivot; only non-adjacent jumps
+                    // use semantic jump ordering.
+                    if (target == player.currentMediaItemIndex + 1) {
+                        player.seekTo(target, 0L)
+                    } else {
+                        com.music.bitchord.playback.QueueCoordinator.jumpToQueueItem(
+                            player,
+                            target,
+                            play = false,
+                            onStationPivot = onStationPivot,
+                        )
+                    }
+                }
             }
             scheduleReconcile()
         }
@@ -574,7 +594,7 @@ class CastPlayback(
             remote.queueRemoveItems(remoteAhead.drop(kept).map { it.itemId }.toIntArray(), null).awaitResult()
         }
         for (next in wanted.drop(kept)) {
-            val queueItem = buildQueueItem(next, autoplay = true) ?: break
+            val queueItem = buildQueueItem(next, autoplay = true) ?: continue
             if (!active) return
             remote.queueInsertItems(arrayOf(queueItem), MediaQueueItem.INVALID_ITEM_ID, null).awaitResult()
         }
@@ -596,11 +616,14 @@ class CastPlayback(
             metadata.artworkUri?.takeIf { it.scheme == "http" || it.scheme == "https" }
                 ?.let { addImage(WebImage(it)) }
         }
+        val customData = JSONObject().put(KEY_MEDIA_ID, item.mediaId)
+        val entryId = item.mediaMetadata.extras?.getString(com.music.bitchord.playback.EXTRA_QUEUE_ENTRY_ID)
+        if (!entryId.isNullOrBlank()) customData.put(KEY_ENTRY_ID, entryId)
         val info = MediaInfo.Builder(stream.url)
             .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
             .setContentType(stream.mimeType)
             .setMetadata(music)
-            .setCustomData(JSONObject().put(KEY_MEDIA_ID, item.mediaId))
+            .setCustomData(customData)
             .apply { metadata.durationMs?.takeIf { it > 0 }?.let(::setStreamDuration) }
             .build()
         return MediaQueueItem.Builder(info).setAutoplay(autoplay).build()
@@ -610,9 +633,27 @@ class CastPlayback(
 
     private fun MediaQueueItem.mediaId(): String? = media?.customData?.optString(KEY_MEDIA_ID)?.ifEmpty { null }
 
+    private fun MediaQueueItem.entryId(): String? = media?.customData?.optString(KEY_ENTRY_ID)?.ifEmpty { null }
+
     private fun remoteMediaId(): String? {
         val status = client?.mediaStatus ?: return null
         return status.getQueueItemById(status.currentItemId)?.mediaId()
+    }
+
+    /**
+     * Matches by immutable queueEntryId first (disambiguating duplicate tracks), then falls back
+     * to the row of [mediaId] nearest the one playing.
+     */
+    private fun indexOfQueueItem(player: Player, mediaId: String?, entryId: String?): Int? {
+        if (!entryId.isNullOrBlank()) {
+            val byEntry = (0 until player.mediaItemCount).firstOrNull { idx ->
+                val item = player.getMediaItemAt(idx)
+                item.mediaId == mediaId &&
+                    item.mediaMetadata.extras?.getString(com.music.bitchord.playback.EXTRA_QUEUE_ENTRY_ID) == entryId
+            }
+            if (byEntry != null) return byEntry
+        }
+        return indexOfMediaId(player, mediaId)
     }
 
     /**
@@ -650,6 +691,7 @@ class CastPlayback(
     companion object {
         private const val TAG = "BitChordCast"
         private const val KEY_MEDIA_ID = "mediaId"
+        private const val KEY_ENTRY_ID = "entryId"
 
         /** Tracks kept queued on the receiver after the playing one. */
         private const val AHEAD = 3

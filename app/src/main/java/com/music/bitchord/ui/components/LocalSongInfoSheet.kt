@@ -3,7 +3,6 @@ package com.music.bitchord.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -56,11 +55,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.FileProvider
-import kotlinx.coroutines.launch
 import com.music.bitchord.R
 import com.music.bitchord.data.FastAudioTagReader
 import com.music.bitchord.data.LocalAudioMetadata
+import com.music.bitchord.data.LocalSongSharer
 import com.music.bitchord.data.model.Song
 import java.io.File
 import java.text.DateFormat
@@ -110,7 +108,10 @@ internal fun LocalSongInfoDialog(
     if (editingTags) {
         LocalTagEditorDialog(
             song = currentSong,
-            onSaved = { updated -> currentSong = updated },
+            onSaved = { updated ->
+                currentSong = updated
+                com.music.bitchord.ui.screens.LocalMusicDialogRequests.songTagsUpdated.tryEmit(updated)
+            },
             onDismiss = { editingTags = false },
         )
     }
@@ -290,16 +291,29 @@ internal fun LocalSongInfoDialog(
                                 containerColor = scheme.onSurface.copy(alpha = 0.06f),
                                 contentColor = scheme.onSurface,
                             ),
-                            modifier = Modifier.heightIn(min = 44.dp),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .heightIn(min = 48.dp),
                         ) {
-                            Text(stringResource(R.string.local_edit_tags), maxLines = 1)
+                            Text(
+                                text = stringResource(R.string.local_edit_tags),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         TextButton(
                             onClick = onDismiss,
                             colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
-                            modifier = Modifier.heightIn(min = 44.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
                         ) {
-                            Text(stringResource(R.string.close), fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = stringResource(R.string.close),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -417,9 +431,10 @@ private fun loadLocalSongDetails(context: Context, song: Song): LocalSongDetails
         }.getOrNull()?.takeIf { it > 0L }
     }
 
-    val hiRes = base.isHiRes || FastAudioTagReader.isHiResAudio(ext, sr, bps)
+    val hiRes = base.isHiRes || FastAudioTagReader.isHiResAudio(ext, sr, bps, fast?.codec, fast?.isLossless)
+    val resolvedFormat = com.music.bitchord.data.AudioFileFormats.displayFormat(ext, fast?.codec)
     return base.copy(
-        format = base.format ?: ext?.uppercase(Locale.ROOT),
+        format = resolvedFormat ?: base.format ?: ext?.uppercase(Locale.ROOT),
         sampleRateHz = sr,
         bitsPerSample = bps,
         channels = ch,
@@ -432,167 +447,14 @@ private fun loadLocalSongDetails(context: Context, song: Song): LocalSongDetails
     )
 }
 
-private val shareIoScope = kotlinx.coroutines.CoroutineScope(
-    kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
-)
+internal fun shareLocalSongs(context: Context, songs: List<Song>) =
+    LocalSongSharer.shareLocalSongs(context, songs)
 
-internal fun shareLocalSongs(context: Context, songs: List<Song>) {
-    if (songs.isEmpty()) return
-    val needsDiskStaging = songs.any { song ->
-        val raw = song.localUri
-        raw.isNullOrBlank() || !raw.startsWith("content://")
-    }
-    if (!needsDiskStaging) {
-        val entries = buildShareEntries(context, songs, stagingSubDir = null)
-        launchShareChooser(context, entries)
-        return
-    }
-    val appContext = context.applicationContext
-    val activityRef = java.lang.ref.WeakReference(context as? android.app.Activity)
-    shareIoScope.launch {
-        val batchDir = File(File(appContext.cacheDir, "shared"), "s_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}")
-        val entries = buildShareEntries(appContext, songs, stagingSubDir = batchDir)
-        if (entries.isEmpty()) {
-            runCatching { batchDir.deleteRecursively() }
-            return@launch
-        }
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            val targetContext: Context = activityRef.get()?.takeUnless { it.isFinishing || it.isDestroyed } ?: appContext
-            launchShareChooser(targetContext, entries)
-        }
-    }
-}
+internal fun shareDisplayName(song: Song): String =
+    LocalSongSharer.shareDisplayName(song)
 
-private fun buildShareEntries(
-    context: Context,
-    songs: List<Song>,
-    stagingSubDir: File?,
-): List<Pair<Uri, String>> {
-    val usedNames = HashSet<String>(songs.size)
-    val entries = ArrayList<Pair<Uri, String>>(songs.size)
-    if (stagingSubDir != null) {
-        val shareRoot = File(context.cacheDir, "shared")
-        val cutoff = System.currentTimeMillis() - 2L * 60 * 60 * 1000L
-        shareRoot.listFiles()?.forEach { old ->
-            if (old.lastModified() < cutoff) runCatching { old.deleteRecursively() }
-        }
-    }
-    for (song in songs) {
-        val resolved = resolveShareUri(context, song, usedNames, stagingSubDir) ?: continue
-        val displayName = shareDisplayName(song)
-        entries.add(resolved to displayName)
-    }
-    return entries
-}
-
-private fun launchShareChooser(context: Context, entries: List<Pair<Uri, String>>) {
-    if (entries.isEmpty()) return
-    val uris = ArrayList<Uri>(entries.size)
-    entries.mapTo(uris) { it.first }
-    val shareTitle = if (entries.size == 1) {
-        entries.first().second
-    } else {
-        "${entries.first().second} (+${entries.size - 1})"
-    }
-    val clip = android.content.ClipData.newUri(context.contentResolver, shareTitle, uris.first()).apply {
-        for (i in 1 until uris.size) {
-            addItem(android.content.ClipData.Item(uris[i]))
-        }
-    }
-    val intent = if (uris.size == 1) {
-        Intent(Intent.ACTION_SEND).apply {
-            type = shareMimeType(entries.first().second)
-            putExtra(Intent.EXTRA_STREAM, uris.first())
-            putExtra(Intent.EXTRA_TITLE, shareTitle)
-            putExtra(Intent.EXTRA_SUBJECT, shareTitle)
-            clipData = clip
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-    } else {
-        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "audio/*"
-            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            putExtra(Intent.EXTRA_TITLE, shareTitle)
-            putExtra(Intent.EXTRA_SUBJECT, shareTitle)
-            clipData = clip
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-    }
-    val chooser = Intent.createChooser(intent, shareTitle).apply {
-        if (context !is android.app.Activity) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-    }
-    runCatching {
-        context.startActivity(chooser)
-    }
-}
-
-private const val MAX_STAGED_SHARE_BYTES = 250L * 1024L * 1024L
-
-internal fun shareDisplayName(song: Song): String {
-    val fromPath = song.localPath?.substringAfterLast('/')?.trim()?.takeIf { it.isNotEmpty() }
-    if (fromPath != null) return fromPath
-    val ext = song.localFormat?.lowercase(Locale.ROOT)?.takeIf { it.matches(Regex("[a-z0-9]{2,5}")) }
-    val base = song.title.trim().ifEmpty { "audio" }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-    return if (ext != null) "$base.$ext" else base
-}
-
-internal fun uniqueStagedShareName(rawName: String, usedNames: MutableSet<String>): String {
-    val clean = rawName.ifBlank { "audio" }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-    if (usedNames.add(clean.lowercase(Locale.ROOT))) return clean
-    val dot = clean.lastIndexOf('.')
-    val stem = if (dot > 0) clean.substring(0, dot) else clean
-    val ext = if (dot > 0) clean.substring(dot) else ""
-    var n = 2
-    while (true) {
-        val candidate = "$stem ($n)$ext"
-        if (usedNames.add(candidate.lowercase(Locale.ROOT))) return candidate
-        n++
-    }
-}
-
-private fun shareMimeType(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
-    "flac" -> "audio/flac"
-    "mp3" -> "audio/mpeg"
-    "m4a", "mp4", "alac", "aac" -> "audio/mp4"
-    "ogg", "oga" -> "audio/ogg"
-    "opus" -> "audio/opus"
-    "wav" -> "audio/wav"
-    "aiff", "aif" -> "audio/aiff"
-    else -> "audio/*"
-}
-
-private fun resolveShareUri(
-    context: Context,
-    song: Song,
-    usedNames: MutableSet<String>,
-    stagingSubDir: File?,
-): Uri? {
-    val raw = song.localUri
-    if (!raw.isNullOrBlank() && raw.startsWith("content://")) {
-        return runCatching { Uri.parse(raw) }.getOrNull()
-    }
-    val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.isFile && it.canRead() } ?: return null
-    val directProvider = runCatching {
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrNull()
-    if (directProvider != null) return directProvider
-    // Raw SD/USB path outside FileProvider roots: stage a temporary copy inside cache/shared/<batch>/
-    // with the real filename so Android 7+ never throws FileUriExposedException and parallel shares don't collide.
-    if (file.length() > MAX_STAGED_SHARE_BYTES) return null
-    val dir = (stagingSubDir ?: File(context.cacheDir, "shared")).apply { mkdirs() }
-    val safeName = uniqueStagedShareName(file.name.ifBlank { shareDisplayName(song) }, usedNames)
-    val staged = File(dir, safeName)
-    return runCatching {
-        file.inputStream().use { input ->
-            staged.outputStream().use { output -> input.copyTo(output) }
-        }
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", staged)
-    }.onFailure {
-        runCatching { staged.delete() }
-    }.getOrNull()
-}
+internal fun uniqueStagedShareName(rawName: String, usedNames: MutableSet<String>): String =
+    LocalSongSharer.uniqueStagedShareName(rawName, usedNames)
 
 private fun formatSampleRate(hz: Int): String {
     val khz = hz / 1_000.0

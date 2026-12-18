@@ -1,8 +1,8 @@
-# BitChord TV
+# ReChord TV
 
-Android TV / Google TV build of BitChord: a remote-first Compose-for-TV interface
+Android TV / Google TV build of ReChord: a remote-first Compose-for-TV interface
 (home, library, search, settings, a full-screen now-playing view with synced
-lyrics, display refresh-rate switching, spatial audio, and QR-code sign-in).
+lyrics, display refresh-rate switching, spatial audio, ReplayGain, and profile PINs).
 
 This module holds only what differs from the phone app. Everything else — the
 data and playback layers, resources, native code — is built straight from
@@ -18,7 +18,9 @@ data and playback layers, resources, native code — is built straight from
 ## Build
 
 ```bash
-./gradlew :tv:assembleProdDebug
+./gradlew :tv:assembleDevDebug
+./gradlew :tv:testDevDebugUnitTest
+./gradlew :tv:assembleProdRelease
 ```
 
 The module is only included when an Android SDK is available, like `:app`.

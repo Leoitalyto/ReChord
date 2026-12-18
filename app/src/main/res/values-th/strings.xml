@@ -1516,6 +1516,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">เนื้อเพลงแบบโต้ตอบ</string>
     <string name="poster_interactive_lyrics_subtitle">แสดงเนื้อเพลงแบบเคลื่อนไหวที่มีชีวิตชีวาบนหน้าจอ Poster</string>
+    <string name="poster_animated_artwork">ปกเคลื่อนไหว</string>
+    <string name="poster_animated_artwork_subtitle">เล่นปกเคลื่อนไหวและ Spotify Canvas ภายในกรอบปก Poster</string>
     <string name="find_a_playlist">ค้นหาเพลย์ลิสต์</string>
     <string name="no_playlists_match">ไม่มีเพลย์ลิสต์ที่ตรงกับ “%1$s”</string>
     <string name="hide_lyrics_preview">ซ่อนเนื้อเพลง</string>
@@ -1608,6 +1610,10 @@
     <string name="spatial_audio_on_subtitle">เสียงเชิงพื้นที่เปิดอยู่</string>
     <string name="auto_romanize_lyrics">ถอดเสียงเนื้อเพลงเป็นอักษรโรมันอัตโนมัติ</string>
     <string name="auto_romanize_lyrics_subtitle">แสดงคำอ่านอักษรโรมันโดยอัตโนมัติสำหรับเนื้อเพลงที่ไม่ใช่อักษรละติน</string>
+    <string name="auto_translate_lyrics">แปลเนื้อเพลงอัตโนมัติ</string>
+    <string name="auto_translate_lyrics_subtitle">แปลเนื้อเพลงภาษาต่างประเทศโดยอัตโนมัติเมื่อโหลด</string>
+    <string name="swap_translated_lyrics">สลับตำแหน่งเนื้อเพลงที่แปล</string>
+    <string name="swap_translated_lyrics_subtitle">แสดงคำแปลหรือคำอ่านโรมันเป็นข้อความหลัก และแสดงต้นฉบับด้านล่าง</string>
     <string name="local_setup_title">สแกนเพลงในเครื่องของคุณ</string>
     <string name="local_setup_subtitle">เลือกสแกนทุกโฟลเดอร์เสียงหรือเลือกเฉพาะโฟลเดอร์ที่ต้องการ</string>
     <string name="local_search_all_folders">ค้นหาทุกโฟลเดอร์</string>
@@ -1704,6 +1710,13 @@
     <string name="sort_duration">ความยาว</string>
     <string name="sort_sample_rate_label">อัตราสุ่มตัวอย่าง</string>
     <string name="sort_track_count">จำนวนเพลง</string>
+    <string name="sort_folder_path">เส้นทางโฟลเดอร์</string>
+    <string name="sort_file_size">ขนาดไฟล์</string>
+    <string name="local_ignore_articles_title">ละเว้นคำนำหน้านาม</string>
+    <string name="local_ignore_articles_subtitle">วิธีจัดการคำว่า \"The\", \"A\" และ \"An\" เมื่อเรียงลำดับเพลงในเครื่อง</string>
+    <string name="local_ignore_articles_off">ปิด</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">แผ่น %1$d</string>
     <string name="local_open_folder">เปิดโฟลเดอร์</string>
     <string name="export_playlist">ส่งออกเพลย์ลิสต์ (.m3u8)</string>
@@ -1724,7 +1737,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1945,4 +1962,10 @@
     <string name="drive_over_cellular">ซิงค์ผ่านอินเทอร์เน็ตมือถือ</string>
     <string name="drive_over_cellular_subtitle">เมื่อปิด การซิงค์อัตโนมัติจะรอ Wi-Fi</string>
     <string name="radio">วิทยุ</string>
+    <string name="remove_from_queue">นำออกจากคิว</string>
+    <string name="tape_deck_appearance">รูปลักษณ์เครื่องเล่นเทป</string>
+    <string name="tape_deck_whole_reels">แสดงม้วนเต็มในแนวนอน</string>
+    <string name="tape_deck_whole_reels_subtitle">ในแนวนอน แสดงม้วนทั้งสองแบบเต็มแทนการถูกตัดที่ขอบจอ</string>
+    <string name="tape_deck_reels_level">จัดม้วนให้อยู่แนวเดียวกัน</string>
+    <string name="tape_deck_reels_level_subtitle">วางม้วนเต็มให้อยู่ระดับเดียวกันแทนการวางเยื้องกัน</string>
 </resources>

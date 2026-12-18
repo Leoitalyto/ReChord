@@ -9,6 +9,7 @@ import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.model.QueueEntryIdentity
 import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.isManualQueue
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.playback.AudioRouting
@@ -18,6 +19,7 @@ import com.music.bitchord.playback.EXTRA_QUEUE_BULK_ENTRY_IDS
 import com.music.bitchord.playback.EXTRA_QUEUE_BULK_ENTRY_ID_PRESENT
 import com.music.bitchord.playback.EXTRA_QUEUE_BULK_MEDIA_IDS
 import com.music.bitchord.playback.EXTRA_QUEUE_BULK_OCCURRENCES
+import com.music.bitchord.playback.EXTRA_QUEUE_CLEAR_TIER
 import com.music.bitchord.playback.EXTRA_QUEUE_MOVE_ENTRY
 import com.music.bitchord.playback.EXTRA_QUEUE_MOVE_INDEX
 import com.music.bitchord.playback.EXTRA_QUEUE_MOVE_MEDIA
@@ -261,6 +263,13 @@ internal suspend fun SessionQueue.removeQueueEntriesWithUndo(args: Bundle): Bool
         boundedContextWindow = before.window?.let { QueueWindow.restore(it) }
         return false
     }
+    val noUndo = args.getBoolean(com.music.bitchord.playback.EXTRA_QUEUE_NO_UNDO, false)
+    if (noUndo) {
+        queueUndoMutationSettled = null
+        partySync?.onLocalIntent()
+        saveQueueSnapshotImmediately(raw)
+        return true
+    }
     val removedAutoplay = indices.mapNotNull { idx ->
         val song = before.items.getOrNull(idx)?.toSong() ?: return@mapNotNull null
         if (song.queueTier == QueueTier.AUTOPLAY && song.localUri == null &&
@@ -297,21 +306,42 @@ internal suspend fun SessionQueue.removeQueueWithUndo(args: Bundle, clear: Boole
     val before = queueUndoFingerprint() ?: return false
     if (before.window != null && before.contextToken != before.contextRegistryToken) return false
     val raw = before.player
+    val clearTier = if (clear) {
+        args.getString(EXTRA_QUEUE_CLEAR_TIER)
+            ?.let { runCatching { QueueTier.valueOf(it) }.getOrNull() }
+    } else null
     val indices = if (clear) {
-        (before.currentIndex + 1 until before.items.size).filter {
-            before.items[it].queueTier == QueueTier.USER_QUEUE
+        (before.currentIndex + 1 until before.items.size).filter { idx ->
+            val t = before.items[idx].queueTier
+            if (clearTier != null) t == clearTier else t.isManualQueue()
         }
     } else listOf(requestedIndex)
     if (indices.isEmpty()) return false
+    val contextWindow = if (!clear && before.window != null) {
+        val targetItem = before.items[requestedIndex]
+        val cloned = QueueWindow.restore(before.window)
+        if (requestedIndex > before.currentIndex && targetItem.queueTier == QueueTier.CONTEXT) {
+            val canonicalIndex = targetItem.canonicalIndex
+            val cycleId = targetItem.contextCycleId
+            if (canonicalIndex == null || cycleId == null ||
+                !cloned.exclude(QueueWindowEntry(canonicalIndex, cycleId))
+            ) return false
+        }
+        cloned
+    } else {
+        boundedContextWindow
+    }
     val oldPosition = (if (speakers.active) speakers.positionMs else raw.currentPosition).coerceAtLeast(0L)
     val removedCurrent = before.currentIndex in indices
     invalidateQueueUndo()
+    if (!clear && before.window != null) boundedContextWindow = contextWindow
     val mutationSettled = CompletableDeferred<Unit>()
     queueUndoMutationSettled = mutationSettled
     try {
-        if (clear) QueueCoordinator.clearUserQueue(raw) else raw.removeMediaItem(requestedIndex)
+        if (clear) QueueCoordinator.clearUserQueue(raw, tier = clearTier) else raw.removeMediaItem(requestedIndex)
     } catch (error: Exception) {
         queueUndoMutationSettled = null
+        if (!clear && before.window != null) boundedContextWindow = QueueWindow.restore(before.window)
         throw error
     }
     if (raw.mediaItemCount == before.items.size) {
@@ -479,14 +509,15 @@ internal suspend fun SessionQueue.moveQueueEntryToUser(args: Bundle): Boolean {
         (from < activePlayer.currentMediaItemIndex) != wasHistory
     ) return false
     val item = activePlayer.getMediaItemAt(from)
-    val timeline = (0 until activePlayer.mediaItemCount).map { activePlayer.getMediaItemAt(it).toSong() }
+    val swipePlayNext = AppSettings.swipeToPlayNext.value
+    val inParty = ListenTogether.state.value.inParty
+    val targetTier = if (swipePlayNext || inParty) QueueTier.USER_QUEUE else QueueTier.APPEND_QUEUE
     val insertion = QueueCoordinator.findUserQueueInsertionIndex(
-        timeline = timeline,
-        currentIndex = activePlayer.currentMediaItemIndex,
-        isNext = AppSettings.swipeToPlayNext.value,
+        player = activePlayer,
+        isNext = swipePlayNext,
     )
     val target = if (from < insertion) insertion - 1 else insertion
-    if (item.queueTier == QueueTier.USER_QUEUE && from == target) return false
+    if (item.queueTier == targetTier && from == target) return false
     val window = boundedContextWindow
     if (!wasHistory && item.queueTier == QueueTier.CONTEXT && window != null &&
         !ListenTogether.state.value.inParty
@@ -513,7 +544,7 @@ internal suspend fun SessionQueue.moveQueueEntryToUser(args: Bundle): Boolean {
     }
     // This is the session's native player, not a controller round-trip through
     // resolveMediaItems: retain canonical metadata, URI, and occurrence identity.
-    activePlayer.replaceMediaItem(from, QueueShuffle.withQueueMetadata(item, newTier = QueueTier.USER_QUEUE))
+    activePlayer.replaceMediaItem(from, QueueShuffle.withQueueMetadata(item, newTier = targetTier))
     if (from != target) activePlayer.moveMediaItem(from, target)
     if (from == target) {
         val entryId = item.queueEntryId
@@ -524,7 +555,7 @@ internal suspend fun SessionQueue.moveQueueEntryToUser(args: Bundle): Boolean {
                 extras.putLong(EXTRA_QUEUE_REFRESH_REVISION, revision)
                 extras.putString(EXTRA_QUEUE_REFRESH_ENTRY_ID, entryId)
                 extras.putString(EXTRA_QUEUE_REFRESH_MEDIA_ID, item.mediaId)
-                extras.putString(EXTRA_QUEUE_REFRESH_TIER, QueueTier.USER_QUEUE.name)
+                extras.putString(EXTRA_QUEUE_REFRESH_TIER, targetTier.name)
                 session.setSessionExtras(extras)
             }
         }

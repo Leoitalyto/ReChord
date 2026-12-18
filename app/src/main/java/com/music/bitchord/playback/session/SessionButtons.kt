@@ -10,9 +10,14 @@ import com.music.bitchord.R
 import com.music.bitchord.auth.SignedIn
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.OfflinePlaylists
+import com.music.bitchord.data.OnlineLikeCoordinator
 import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.LikeStatus
+import com.music.bitchord.data.model.TrackMutationTarget
+import com.music.bitchord.data.model.resolveMutationTarget
+import com.music.bitchord.data.settings.AppMode
+import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.playback.OriginalVersion
 import com.music.bitchord.playback.QueueShuffle
 import com.music.bitchord.playback.beginRadioQueue
@@ -55,23 +60,32 @@ internal interface SessionButtonsHost {
 internal class SessionButtons(host: SessionButtonsHost) : SessionButtonsHost by host {
 
     /**
-     * Whether Like is offered for [item] — the player's own rule, so no surface
-     * shows a heart the player doesn't: there has to be an account to record it
-     * against, unless it is a local file or a download, which is liked into the
-     * device's own Liked playlist instead (see [OfflinePlaylists]).
+     * Whether Like is offered for [item] — derived from [resolveMutationTarget]
+     * so notification, car, widget, and watch match the phone UI and never offer
+     * Like on unresolved Spotify placeholders or signed-out online tracks.
      */
-    fun canLike(item: MediaItem?): Boolean =
-        item != null && (item.toSong().localUri != null || SignedIn.state(context).value)
-
-    /** Whether [item] is liked, by whichever of the two records owns it. */
-    fun isLiked(item: MediaItem?): Boolean {
+    fun canLike(item: MediaItem?): Boolean {
         val song = item?.toSong() ?: return false
-        return if (song.localUri != null) {
-            OfflinePlaylists.isLiked(song)
-        } else {
-            LikeState.overrides.value[song.videoId] == LikeStatus.LIKE
+        val localOnly = AppSettings.appMode.value == AppMode.LOCAL_ONLY
+        return song.resolveMutationTarget(SignedIn.state(context).value, localOnly) != TrackMutationTarget.NONE
+    }
+
+    /**
+     * Known like status for [song] (`null` only when YouTube ratings have not been
+     * seeded into this process yet and [MediaWidgetSnapshot] may hold a valid same-session fallback).
+     */
+    fun resolveLiked(song: Song?): Boolean? {
+        if (song == null) return null
+        val localOnly = AppSettings.appMode.value == AppMode.LOCAL_ONLY
+        return when (song.resolveMutationTarget(SignedIn.state(context).value, localOnly)) {
+            TrackMutationTarget.OFFLINE -> OfflinePlaylists.isLiked(song)
+            TrackMutationTarget.YOUTUBE -> LikeState.overrides.value[song.videoId]?.let { it == LikeStatus.LIKE }
+            TrackMutationTarget.NONE -> false
         }
     }
+
+    /** Whether [item] is liked, by whichever of the two records owns it. */
+    fun isLiked(item: MediaItem?): Boolean = resolveLiked(item?.toSong()) ?: false
 
     /** Favorite and Shuffle: the only actions shown on the phone notification. */
     private fun notificationButtons(): List<CommandButton> {
@@ -119,7 +133,7 @@ internal class SessionButtons(host: SessionButtonsHost) : SessionButtonsHost by 
         val revert = current
             ?.takeIf {
                 it.hasYouTubeOriginal() &&
-                    it.localUri == null &&
+                    !it.isDirectFilePlayback &&
                     !OriginalVersion.isPinned(it.videoId)
             }
             ?.let {
@@ -210,45 +224,29 @@ internal class SessionButtons(host: SessionButtonsHost) : SessionButtonsHost by 
     }
 
     fun toggleFavoriteFromNotification(videoId: String) {
-        favoriteActionJob?.cancel()
         val previous = LikeState.overrides.value[videoId] ?: LikeStatus.INDIFFERENT
-        val target = if (previous == LikeStatus.LIKE) {
-            LikeStatus.INDIFFERENT
-        } else {
-            LikeStatus.LIKE
-        }
-
-        // Match the player UI: update both surfaces immediately, then reconcile
-        // the optimistic state with YouTube in the background.
-        LikeState.set(videoId, target)
+        val activePlayer = player
+        val currentSong = activePlayer?.currentMediaItem?.toSong()
+            ?.takeIf { it.videoId == videoId }
+            ?: activePlayer?.let { p ->
+                (0 until p.mediaItemCount).firstNotNullOfOrNull { idx ->
+                    p.getMediaItemAt(idx).takeIf { it.mediaId == videoId }?.toSong()
+                }
+            }
+        OnlineLikeCoordinator.toggleLike(
+            context = context,
+            videoId = videoId,
+            currentStatus = previous,
+            song = currentSong,
+            onRollback = {
+                scope.launch { refreshCustomLayouts() }
+                TrackLog.w("BitChord", "notification favorite failed; rolled back", about = videoId)
+            },
+        )
         refreshCustomLayouts()
-        val currentSong = player?.currentMediaItem?.toSong()?.takeIf { it.videoId == videoId }
-        favoriteActionJob = scope.launch {
-            YtMusicRepository.rate(videoId, target)
-                .onSuccess {
-                    com.music.bitchord.data.PlaylistSnapshotCache.mutateActive(
-                        context,
-                        YtMusicRepository.LIKED_MUSIC,
-                    ) { rows ->
-                        if (target == LikeStatus.LIKE) {
-                            if (currentSong == null || rows.any { it.videoId == videoId }) rows
-                            else listOf(currentSong) + rows
-                        } else {
-                            rows.filterNot { it.videoId == videoId }
-                        }
-                    }
-                }
-                .onFailure {
-                    LikeState.set(videoId, previous)
-                    refreshCustomLayouts()
-                    TrackLog.w("BitChord", "notification favorite failed: ${it.message}", about = videoId)
-                }
-        }
     }
 
     private var stationActionJob: Job? = null
-
-    private var favoriteActionJob: Job? = null
 
     /** Android Auto / Automotive controllers currently connected to the session. */
     val carControllers = mutableSetOf<MediaSession.ControllerInfo>()

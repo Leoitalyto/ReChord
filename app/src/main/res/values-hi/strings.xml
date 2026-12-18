@@ -1537,6 +1537,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">इंटरैक्टिव गीत-बोल</string>
     <string name="poster_interactive_lyrics_subtitle">Poster स्क्रीन पर जीवंत एनिमेटेड गीत-बोल दिखाएं</string>
+    <string name="poster_animated_artwork">मोशन आर्टवर्क</string>
+    <string name="poster_animated_artwork_subtitle">Poster कवर के अंदर एनिमेटेड आर्टवर्क और Spotify Canvas चलाएं</string>
     <string name="find_a_playlist">प्लेलिस्ट खोजें</string>
     <string name="no_playlists_match">“%1$s” से कोई प्लेलिस्ट मेल नहीं खाती</string>
     <string name="hide_lyrics_preview">लिरिक्स छिपाएँ</string>
@@ -1635,6 +1637,10 @@
     <string name="spatial_audio_on_subtitle">स्पेशियल ऑडियो चालू है</string>
     <string name="auto_romanize_lyrics">गीत के बोल स्वतः रोमनाइज़ करें</string>
     <string name="auto_romanize_lyrics_subtitle">गैर-लैटिन बोलों के लिए रोमन उच्चारण स्वचालित रूप से दिखाएँ</string>
+    <string name="auto_translate_lyrics">गीत-बोल स्वतः अनुवाद करें</string>
+    <string name="auto_translate_lyrics_subtitle">लोड होने पर विदेशी भाषा के गीत-बोल अपने-आप अनुवाद करें</string>
+    <string name="swap_translated_lyrics">अनुवादित गीत-बोल स्वैप करें</string>
+    <string name="swap_translated_lyrics_subtitle">अनुवादित या रोमन बोल मुख्य रूप से और मूल बोल नीचे दिखाएँ</string>
     <string name="local_setup_title">अपना लोकल संगीत स्कैन करें</string>
     <string name="local_setup_subtitle">डिवाइस के सभी ऑडियो फ़ोल्डर स्कैन करें या विशिष्ट फ़ोल्डर चुनें।</string>
     <string name="local_search_all_folders">सभी फ़ोल्डर खोजें</string>
@@ -1731,6 +1737,13 @@
     <string name="sort_duration">अवधि</string>
     <string name="sort_sample_rate_label">सैंपल दर</string>
     <string name="sort_track_count">ट्रैक संख्या</string>
+    <string name="sort_folder_path">फ़ोल्डर पथ</string>
+    <string name="sort_file_size">फ़ाइल आकार</string>
+    <string name="local_ignore_articles_title">शुरुआती आर्टिकल अनदेखा करें</string>
+    <string name="local_ignore_articles_subtitle">लोकल संगीत सॉर्ट करते समय \"The\", \"A\" और \"An\" को कैसे संभाला जाए</string>
+    <string name="local_ignore_articles_off">बंद</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">डिस्क %1$d</string>
     <string name="local_open_folder">फ़ोल्डर खोलें</string>
     <string name="export_playlist">प्लेलिस्ट निर्यात करें (.m3u8)</string>
@@ -1751,7 +1764,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1972,4 +1989,10 @@
     <string name="drive_over_cellular">मोबाइल डेटा पर सिंक करें</string>
     <string name="drive_over_cellular_subtitle">बंद होने पर, ऑटो सिंक Wi-Fi का इंतज़ार करते हैं</string>
     <string name="radio">रेडियो</string>
+    <string name="remove_from_queue">कतार से हटाएं</string>
+    <string name="tape_deck_appearance">टेप डेक का रूप</string>
+    <string name="tape_deck_whole_reels">लैंडस्केप में पूरी रीलें</string>
+    <string name="tape_deck_whole_reels_subtitle">लैंडस्केप में स्क्रीन के किनारों से कटी रीलों के बजाय दोनों पूरी रीलें दिखाएँ</string>
+    <string name="tape_deck_reels_level">रीलें एक सीध में रखें</string>
+    <string name="tape_deck_reels_level_subtitle">पूरी रीलों को ऊपर-नीचे के बजाय एक ही ऊँचाई पर साथ-साथ रखें</string>
 </resources>

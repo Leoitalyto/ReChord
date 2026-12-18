@@ -17,6 +17,119 @@ enum class TvPlayerStyle(val label: String) {
     AMOLED("AMOLED"),
 }
 
+/** Which lyrics presentation is shown on the right side of TV Now Playing. */
+enum class TvLyricsMode(val label: String) {
+    /** Classic scrolling synced lyrics. */
+    NORMAL("Normal"),
+
+    /** Large expressive interactive lyrics scaled to fit each verse line. */
+    INTERACTIVE("Interactive"),
+}
+
+/**
+ * Resolves the active TV lyrics mode for [layout].
+ * When [explicitMode] is null (unset), Poster defaults to [TvLyricsMode.INTERACTIVE]
+ * while Default and Vinyl default to [TvLyricsMode.NORMAL]. An explicit selection applies to all skins.
+ */
+fun effectiveTvLyricsMode(layout: NowPlayingLayout, explicitMode: TvLyricsMode?): TvLyricsMode =
+    explicitMode ?: if (layout == NowPlayingLayout.POSTER) TvLyricsMode.INTERACTIVE else TvLyricsMode.NORMAL
+
+fun tvVinylAppearance(colorMode: VinylColorMode, finish: VinylFinish): VinylAppearance =
+    VinylAppearance(
+        colorMode = if (colorMode == VinylColorMode.ALBUM) VinylColorMode.ALBUM else VinylColorMode.BLACK,
+        finish = finish,
+    )
+
+fun vinylFinishLabel(finish: VinylFinish): String = when (finish) {
+    VinylFinish.PLAIN -> "Plain"
+    VinylFinish.TRANSLUCENT -> "Translucent"
+    VinylFinish.SMOKED -> "Smoked"
+    VinylFinish.MARBLED -> "Marbled"
+    VinylFinish.SWIRL -> "Swirl"
+    VinylFinish.GALAXY -> "Galaxy"
+    VinylFinish.SPLATTER -> "Splatter"
+    VinylFinish.SPLIT -> "Split"
+    VinylFinish.COLOR_IN_COLOR -> "Color-in-Color"
+    VinylFinish.SHIMMER -> "Shimmer"
+    VinylFinish.METALLIC -> "Metallic"
+    VinylFinish.GLITTER -> "Glitter"
+    VinylFinish.PICTURE_DISC -> "Picture Disc"
+    VinylFinish.PINWHEEL -> "Pinwheel"
+    VinylFinish.TRI_COLOR -> "Tri-Color"
+    VinylFinish.GOLD_RECORD -> "Gold Record"
+}
+
+fun tvTapeDeckAppearance(
+    finish: ReelFinish,
+    colorMode: ReelColorMode,
+    tape: TapeColor,
+    cover: ReelCover,
+): TapeDeckAppearance = TapeDeckAppearance(
+    finish = finish,
+    colorMode = if (colorMode == ReelColorMode.ALBUM) ReelColorMode.ALBUM else ReelColorMode.NATURAL,
+    tape = tape,
+    cover = cover,
+)
+
+fun reelFinishLabel(finish: ReelFinish): String = when (finish) {
+    ReelFinish.ALUMINUM -> "Aluminum"
+    ReelFinish.BLACK -> "Black"
+    ReelFinish.GOLD -> "Gold"
+    ReelFinish.CHROME -> "Chrome"
+    ReelFinish.SMOKED -> "Smoked"
+}
+
+fun reelColorModeLabel(mode: ReelColorMode): String =
+    if (mode == ReelColorMode.ALBUM) "Album Color" else "Natural"
+
+fun tapeColorLabel(tape: TapeColor): String = when (tape) {
+    TapeColor.BROWN -> "Brown"
+    TapeColor.BLACK -> "Black"
+}
+
+fun reelCoverLabel(cover: ReelCover): String = when (cover) {
+    ReelCover.CENTER -> "Center"
+    ReelCover.WHOLE_REEL -> "Whole Reel"
+    ReelCover.FULL -> "Full"
+}
+
+fun tvPlayerLayoutSummary(
+    layout: NowPlayingLayout,
+    fullDisc: Boolean,
+    tapeDeckWholeReels: Boolean = true,
+    tapeDeckReelsLevel: Boolean = false,
+): String = when (layout) {
+    NowPlayingLayout.DEFAULT -> "Default"
+    NowPlayingLayout.VINYL, NowPlayingLayout.GIRADISCHI -> if (fullDisc) "Vinyl · Full Disc" else "Vinyl · Cropped"
+    NowPlayingLayout.POSTER -> "Poster"
+    NowPlayingLayout.TAPE_DECK -> when {
+        !tapeDeckWholeReels -> "Tape deck · Cropped"
+        tapeDeckReelsLevel -> "Tape deck · Level"
+        else -> "Tape deck · Whole"
+    }
+}
+
+val TvSelectableLyricsStyles: List<LyricsStyle> = listOf(
+    LyricsStyle.MOTION,
+    LyricsStyle.WAVE,
+    LyricsStyle.LIFT,
+    LyricsStyle.PLAIN,
+)
+
+fun tvLyricsStyleLabel(style: LyricsStyle): String = when (style) {
+    LyricsStyle.DEFAULT, LyricsStyle.MOTION -> "Rise & Glow"
+    LyricsStyle.WAVE -> "Wave"
+    LyricsStyle.LIFT -> "Word Lift"
+    LyricsStyle.PLAIN -> "Plain"
+}
+
+fun nextTvLyricsStyle(current: LyricsStyle, delta: Int = 1): LyricsStyle {
+    val normalized = if (current == LyricsStyle.DEFAULT) LyricsStyle.MOTION else current
+    val idx = TvSelectableLyricsStyles.indexOf(normalized).coerceAtLeast(0)
+    val next = (idx + delta + TvSelectableLyricsStyles.size) % TvSelectableLyricsStyles.size
+    return TvSelectableLyricsStyles[next]
+}
+
 /**
  * The Android TV app's own preferences. They live in the same preferences file
  * as [AppSettings] — `bitchord_settings` — under `tv_`-prefixed keys, so the
@@ -30,7 +143,6 @@ object TvSettings {
     val tvNickname = MutableStateFlow("Listener")
     val tvTheme = MutableStateFlow("dynamic_artwork")
     val tvFontFamily = MutableStateFlow("sf_pro")
-    val spatialAudioEnabled = MutableStateFlow(true)
     val soundCheckEnabled = MutableStateFlow(true)
     val addPlaylistSongsToLibrary = MutableStateFlow(true)
     val addFavoriteSongsToLibrary = MutableStateFlow(true)
@@ -41,6 +153,19 @@ object TvSettings {
     val tvVideoAuto1080p = MutableStateFlow(true)
     val tvNavLayout = MutableStateFlow("left_rail")
     val tvPlayerStyle = MutableStateFlow(TvPlayerStyle.DEFAULT)
+    val tvPlayerLayout = MutableStateFlow(NowPlayingLayout.DEFAULT)
+    val tvLyricsMode = MutableStateFlow<TvLyricsMode?>(null)
+    val tvVinylFullDisc = MutableStateFlow(true)
+    val tvVinylColorMode = MutableStateFlow(VinylColorMode.BLACK)
+    val tvVinylFinish = MutableStateFlow(VinylFinish.PLAIN)
+    val tvPosterVisualizer = MutableStateFlow(true)
+    val tvPosterAnimatedArtwork = MutableStateFlow(true)
+    val tvTapeDeckWholeReels = MutableStateFlow(true)
+    val tvTapeDeckReelsLevel = MutableStateFlow(false)
+    val tvTapeDeckReelFinish = MutableStateFlow(ReelFinish.ALUMINUM)
+    val tvTapeDeckColorMode = MutableStateFlow(ReelColorMode.NATURAL)
+    val tvTapeDeckTapeColor = MutableStateFlow(TapeColor.BROWN)
+    val tvTapeDeckReelCover = MutableStateFlow(ReelCover.CENTER)
 
     /** UI density/scale multiplier for the TV layout: 0.8 (Small) → 1.0 (Normal) → 1.2 (Large) → 1.4 (XL). */
     val tvUiScale = MutableStateFlow(1.0f)
@@ -52,7 +177,6 @@ object TvSettings {
         tvNickname.value = prefs.getString(KEY_TV_NICKNAME, "Listener") ?: "Listener"
         tvTheme.value = prefs.getString(KEY_TV_THEME, "dynamic_artwork") ?: "dynamic_artwork"
         tvFontFamily.value = prefs.getString(KEY_TV_FONT, "sf_pro") ?: "sf_pro"
-        spatialAudioEnabled.value = prefs.getBoolean(KEY_TV_SPATIAL_AUDIO, true)
         soundCheckEnabled.value = prefs.getBoolean(KEY_SOUND_CHECK, true)
         addPlaylistSongsToLibrary.value = prefs.getBoolean(KEY_ADD_PLAYLIST_SONGS_TO_LIBRARY, true)
         addFavoriteSongsToLibrary.value = prefs.getBoolean(KEY_ADD_FAVORITE_SONGS_TO_LIBRARY, true)
@@ -66,6 +190,41 @@ object TvSettings {
         tvPlayerStyle.value = runCatching {
             TvPlayerStyle.valueOf(prefs.getString(KEY_TV_PLAYER_STYLE, null) ?: TvPlayerStyle.DEFAULT.name)
         }.getOrDefault(TvPlayerStyle.DEFAULT)
+        tvPlayerLayout.value = runCatching {
+            NowPlayingLayout.valueOf(prefs.getString(KEY_TV_PLAYER_LAYOUT, null) ?: NowPlayingLayout.DEFAULT.name)
+        }.getOrDefault(NowPlayingLayout.DEFAULT)
+        tvLyricsMode.value = prefs.getString(KEY_TV_LYRICS_MODE, null)?.let { raw ->
+            runCatching { TvLyricsMode.valueOf(raw) }.getOrNull()
+        }
+        tvVinylFullDisc.value = prefs.getBoolean(KEY_TV_VINYL_FULL_DISC, true)
+        tvVinylColorMode.value = runCatching {
+            when (VinylColorMode.valueOf(prefs.getString(KEY_TV_VINYL_COLOR_MODE, null) ?: VinylColorMode.BLACK.name)) {
+                VinylColorMode.ALBUM -> VinylColorMode.ALBUM
+                else -> VinylColorMode.BLACK
+            }
+        }.getOrDefault(VinylColorMode.BLACK)
+        tvVinylFinish.value = runCatching {
+            VinylFinish.valueOf(prefs.getString(KEY_TV_VINYL_FINISH, null) ?: VinylFinish.PLAIN.name)
+        }.getOrDefault(VinylFinish.PLAIN)
+        tvPosterVisualizer.value = prefs.getBoolean(KEY_TV_POSTER_VISUALIZER, true)
+        tvPosterAnimatedArtwork.value = prefs.getBoolean(KEY_TV_POSTER_ANIMATED_ARTWORK, true)
+        tvTapeDeckWholeReels.value = prefs.getBoolean(KEY_TV_TAPE_DECK_WHOLE_REELS, true)
+        tvTapeDeckReelsLevel.value = prefs.getBoolean(KEY_TV_TAPE_DECK_REELS_LEVEL, false)
+        tvTapeDeckReelFinish.value = runCatching {
+            ReelFinish.valueOf(prefs.getString(KEY_TV_TAPE_DECK_REEL_FINISH, null) ?: ReelFinish.ALUMINUM.name)
+        }.getOrDefault(ReelFinish.ALUMINUM)
+        tvTapeDeckColorMode.value = runCatching {
+            when (ReelColorMode.valueOf(prefs.getString(KEY_TV_TAPE_DECK_COLOR_MODE, null) ?: ReelColorMode.NATURAL.name)) {
+                ReelColorMode.ALBUM -> ReelColorMode.ALBUM
+                else -> ReelColorMode.NATURAL
+            }
+        }.getOrDefault(ReelColorMode.NATURAL)
+        tvTapeDeckTapeColor.value = runCatching {
+            TapeColor.valueOf(prefs.getString(KEY_TV_TAPE_DECK_TAPE_COLOR, null) ?: TapeColor.BROWN.name)
+        }.getOrDefault(TapeColor.BROWN)
+        tvTapeDeckReelCover.value = runCatching {
+            ReelCover.valueOf(prefs.getString(KEY_TV_TAPE_DECK_REEL_COVER, null) ?: ReelCover.CENTER.name)
+        }.getOrDefault(ReelCover.CENTER)
     }
 
     fun init(context: Context) {
@@ -106,11 +265,6 @@ object TvSettings {
     fun setTvVideoAuto1080p(enabled: Boolean) {
         tvVideoAuto1080p.value = enabled
         save { putBoolean(KEY_TV_VIDEO_AUTO_1080P, enabled) }
-    }
-
-    fun setSpatialAudioEnabled(enabled: Boolean) {
-        spatialAudioEnabled.value = enabled
-        save { putBoolean(KEY_TV_SPATIAL_AUDIO, enabled) }
     }
 
     fun setSoundCheckEnabled(enabled: Boolean) {
@@ -162,6 +316,75 @@ object TvSettings {
     fun setTvPlayerStyle(style: TvPlayerStyle) {
         tvPlayerStyle.value = style
         save { putString(KEY_TV_PLAYER_STYLE, style.name) }
+    }
+
+    fun setTvPlayerLayout(layout: NowPlayingLayout) {
+        tvPlayerLayout.value = layout
+        save { putString(KEY_TV_PLAYER_LAYOUT, layout.name) }
+    }
+
+    fun setTvLyricsMode(mode: TvLyricsMode?) {
+        tvLyricsMode.value = mode
+        save {
+            if (mode == null) remove(KEY_TV_LYRICS_MODE) else putString(KEY_TV_LYRICS_MODE, mode.name)
+        }
+    }
+
+    fun setTvVinylFullDisc(fullDisc: Boolean) {
+        tvVinylFullDisc.value = fullDisc
+        save { putBoolean(KEY_TV_VINYL_FULL_DISC, fullDisc) }
+    }
+
+    fun setTvVinylColorMode(mode: VinylColorMode) {
+        val normalized = if (mode == VinylColorMode.ALBUM) VinylColorMode.ALBUM else VinylColorMode.BLACK
+        tvVinylColorMode.value = normalized
+        save { putString(KEY_TV_VINYL_COLOR_MODE, normalized.name) }
+    }
+
+    fun setTvVinylFinish(finish: VinylFinish) {
+        tvVinylFinish.value = finish
+        save { putString(KEY_TV_VINYL_FINISH, finish.name) }
+    }
+
+    fun setTvPosterVisualizer(enabled: Boolean) {
+        tvPosterVisualizer.value = enabled
+        save { putBoolean(KEY_TV_POSTER_VISUALIZER, enabled) }
+    }
+
+    fun setTvPosterAnimatedArtwork(enabled: Boolean) {
+        tvPosterAnimatedArtwork.value = enabled
+        save { putBoolean(KEY_TV_POSTER_ANIMATED_ARTWORK, enabled) }
+    }
+
+    fun setTvTapeDeckWholeReels(wholeReels: Boolean) {
+        tvTapeDeckWholeReels.value = wholeReels
+        save { putBoolean(KEY_TV_TAPE_DECK_WHOLE_REELS, wholeReels) }
+    }
+
+    fun setTvTapeDeckReelsLevel(level: Boolean) {
+        tvTapeDeckReelsLevel.value = level
+        save { putBoolean(KEY_TV_TAPE_DECK_REELS_LEVEL, level) }
+    }
+
+    fun setTvTapeDeckReelFinish(finish: ReelFinish) {
+        tvTapeDeckReelFinish.value = finish
+        save { putString(KEY_TV_TAPE_DECK_REEL_FINISH, finish.name) }
+    }
+
+    fun setTvTapeDeckColorMode(mode: ReelColorMode) {
+        val normalized = if (mode == ReelColorMode.ALBUM) ReelColorMode.ALBUM else ReelColorMode.NATURAL
+        tvTapeDeckColorMode.value = normalized
+        save { putString(KEY_TV_TAPE_DECK_COLOR_MODE, normalized.name) }
+    }
+
+    fun setTvTapeDeckTapeColor(tape: TapeColor) {
+        tvTapeDeckTapeColor.value = tape
+        save { putString(KEY_TV_TAPE_DECK_TAPE_COLOR, tape.name) }
+    }
+
+    fun setTvTapeDeckReelCover(cover: ReelCover) {
+        tvTapeDeckReelCover.value = cover
+        save { putString(KEY_TV_TAPE_DECK_REEL_COVER, cover.name) }
     }
 
     /**
@@ -289,7 +512,6 @@ object TvSettings {
     private const val KEY_TV_NICKNAME = "tv_nickname"
     private const val KEY_TV_THEME = "tv_theme"
     private const val KEY_TV_FONT = "tv_font_family"
-    private const val KEY_TV_SPATIAL_AUDIO = "tv_spatial_audio"
     private const val KEY_SOUND_CHECK = "tv_sound_check"
     private const val KEY_ADD_PLAYLIST_SONGS_TO_LIBRARY = "tv_add_playlist_songs_to_library"
     private const val KEY_ADD_FAVORITE_SONGS_TO_LIBRARY = "tv_add_favorite_songs_to_library"
@@ -301,4 +523,17 @@ object TvSettings {
     private const val KEY_TV_VIDEO_AUTO_1080P = "tv_video_auto_1080p"
     private const val KEY_TV_NAV_LAYOUT = "tv_nav_layout"
     private const val KEY_TV_PLAYER_STYLE = "tv_player_style"
+    private const val KEY_TV_PLAYER_LAYOUT = "tv_player_layout"
+    private const val KEY_TV_LYRICS_MODE = "tv_lyrics_mode"
+    private const val KEY_TV_VINYL_FULL_DISC = "tv_vinyl_full_disc"
+    private const val KEY_TV_VINYL_COLOR_MODE = "tv_vinyl_color_mode"
+    private const val KEY_TV_VINYL_FINISH = "tv_vinyl_finish"
+    private const val KEY_TV_POSTER_VISUALIZER = "tv_poster_visualizer"
+    private const val KEY_TV_POSTER_ANIMATED_ARTWORK = "tv_poster_animated_artwork"
+    private const val KEY_TV_TAPE_DECK_WHOLE_REELS = "tv_tape_deck_whole_reels"
+    private const val KEY_TV_TAPE_DECK_REELS_LEVEL = "tv_tape_deck_reels_level"
+    private const val KEY_TV_TAPE_DECK_REEL_FINISH = "tv_tape_deck_reel_finish"
+    private const val KEY_TV_TAPE_DECK_COLOR_MODE = "tv_tape_deck_color_mode"
+    private const val KEY_TV_TAPE_DECK_TAPE_COLOR = "tv_tape_deck_tape_color"
+    private const val KEY_TV_TAPE_DECK_REEL_COVER = "tv_tape_deck_reel_cover"
 }

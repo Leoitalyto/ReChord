@@ -358,6 +358,9 @@ object BoundedContextPersistence {
         val userTail = state.entries
             .subList(state.currentIndex + 1, state.entries.size)
             .filter { it.song.queueTier == QueueTier.USER_QUEUE }
+        val appendTail = state.entries
+            .subList(state.currentIndex + 1, state.entries.size)
+            .filter { it.song.queueTier == QueueTier.APPEND_QUEUE }
         val autoplayTail = state.entries
             .subList(state.currentIndex + 1, state.entries.size)
             .filter { it.song.queueTier == QueueTier.AUTOPLAY }
@@ -375,7 +378,7 @@ object BoundedContextPersistence {
                 count = MAX_CONTEXT_UPCOMING,
             )
         }.getOrNull() ?: return null
-        val usedIds = (history + current + userTail + autoplayTail)
+        val usedIds = (history + current + userTail + appendTail + autoplayTail)
             .mapTo(HashSet()) { it.song.queueEntryId!! }
         val retainedAnchors = (history + current)
             .mapNotNull { entry ->
@@ -407,7 +410,10 @@ object BoundedContextPersistence {
                 )
             }
 
-        val projectedEntries = history + current + userTail + contextUpcoming + autoplayTail
+        val (activeContextUpcoming, nextContextUpcoming) = contextUpcoming.partition {
+            it.cycleId == restoredWindow.cycleId
+        }
+        val projectedEntries = history + current + userTail + activeContextUpcoming + appendTail + nextContextUpcoming + autoplayTail
         if (projectedEntries.isEmpty()) return null
         val projected = state.copy(
             window = restoredWindow.snapshot(),
@@ -809,6 +815,7 @@ object BoundedContextPersistence {
                 }
                 if (entry.song.queueTier != QueueTier.CONTEXT &&
                     entry.song.queueTier != QueueTier.USER_QUEUE &&
+                    entry.song.queueTier != QueueTier.APPEND_QUEUE &&
                     entry.song.queueTier != QueueTier.AUTOPLAY
                 ) return null
             } else {

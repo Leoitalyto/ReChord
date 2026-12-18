@@ -1,5 +1,6 @@
 package com.music.bitchord.data.webdav
 
+import com.music.bitchord.data.AudioFileFormats
 import com.music.bitchord.data.model.Song
 import java.util.Locale
 
@@ -14,9 +15,7 @@ object WebDavConfig {
 
     const val BROWSE_ID = "local:webdav"
 
-    val audioExtensions = setOf(
-        "mp3", "m4a", "flac", "ogg", "opus", "aac", "wav", "wma", "aif", "aiff", "webm",
-    )
+    val audioExtensions: Set<String> = AudioFileFormats.REMOTE_AUDIO_EXTENSIONS
 
     fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')

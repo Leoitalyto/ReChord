@@ -1900,12 +1900,47 @@ class CrossfadeController(
      * item removed or moved — changes what the incoming track *is*, and
      * [listener] has already bailed the transition for it.
      */
+    /**
+     * Notifies the controller of a timeline edit on the outgoing queue while a transition may be
+     * arming or fading. Edits touching any index up to and including the armed incoming track
+     * invalidate what is about to play (e.g., Play Next or removing/moving the incoming track),
+     * so we bail cleanly; edits strictly behind the incoming track are carried across at handoff
+     * by [reconcileQueue].
+     */
+    fun onQueueMutated(firstAffectedIndex: Int) {
+        if (phase == Phase.IDLE || handedOff) return
+        val incomingIndex = incoming?.currentMediaItemIndex
+            ?.takeIf { it >= 0 }
+            ?: (outgoingItemIndex + 1)
+        if (firstAffectedIndex <= incomingIndex) {
+            Log.d(TAG, "queue mutated at $firstAffectedIndex (<= incoming $incomingIndex); bailing transition")
+            bail()
+        }
+    }
+
     private fun reconcileQueue(out: ExoPlayer, into: ExoPlayer) {
-        val appended = (queuedItemCount until out.mediaItemCount).map { out.getMediaItemAt(it) }
-        if (appended.isEmpty()) return
-        into.addMediaItems(appended)
+        val intoCurrent = into.currentMediaItemIndex
+        val tailStart = intoCurrent + 1
+        val outCurrentAtInto = if (intoCurrent in 0 until out.mediaItemCount) out.getMediaItemAt(intoCurrent) else null
+        val intoCurrentItem = into.currentMediaItem
+        val alignedAtCurrent = outCurrentAtInto != null &&
+            intoCurrentItem != null &&
+            outCurrentAtInto.mediaId == intoCurrentItem.mediaId &&
+            outCurrentAtInto.queueEntryId == intoCurrentItem.queueEntryId
+        if (!alignedAtCurrent) {
+            val appended = (queuedItemCount until out.mediaItemCount).map { out.getMediaItemAt(it) }
+            if (appended.isNotEmpty()) {
+                into.addMediaItems(appended)
+                Log.d(TAG, "reconciled ${appended.size} appended item(s) onto the incoming player")
+            }
+            queuedItemCount = out.mediaItemCount
+            return
+        }
+        val desiredTail = (tailStart until out.mediaItemCount).map { out.getMediaItemAt(it) }
+        if (QueueShuffle.replaceChanged(into, tailStart, into.mediaItemCount, desiredTail)) {
+            Log.d(TAG, "reconciled tail (${desiredTail.size} item(s)) onto the incoming player")
+        }
         queuedItemCount = out.mediaItemCount
-        Log.d(TAG, "reconciled ${appended.size} appended item(s) onto the incoming player")
     }
 
     private fun effectiveFadeSpan(player: ExoPlayer): Long {

@@ -11,7 +11,12 @@ import androidx.compose.ui.platform.LocalContext
 import com.music.bitchord.R
 import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.TrackMutationTarget
 import com.music.bitchord.data.model.UserPlaylist
+import com.music.bitchord.data.model.hasYouTubeIdentity
+import com.music.bitchord.data.model.resolveMutationTarget
+import com.music.bitchord.data.settings.AppMode
+import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.ui.MainViewModel
 
 /**
@@ -30,8 +35,25 @@ fun QueuePlaylistPicker(
 ) {
     val context = LocalContext.current
     val selected = remember { songs.toList() }
-    val device = remember { selected.isNotEmpty() && selected.all(::usesDevicePlaylist) }
-    val compatible = remember { if (device) selected else selected.filterNot(::usesDevicePlaylist) }
+    val signedIn = remember { viewModel.signedIn.value }
+    val localOnly = remember { AppSettings.appMode.value == AppMode.LOCAL_ONLY }
+    val targets = remember(selected, signedIn, localOnly) {
+        selected.map { it to it.resolveMutationTarget(signedIn = signedIn, localOnlyMode = localOnly) }
+    }
+    val youtubeEligible = remember(targets) {
+        targets.filter { it.second == TrackMutationTarget.YOUTUBE }.map { it.first }
+    }
+    val offlineEligible = remember(targets) {
+        targets.filter { it.second == TrackMutationTarget.OFFLINE }.map { it.first }
+    }
+    // Route to YouTube when signed in & online and at least one selected track targets YouTube;
+    // otherwise route offline-eligible tracks to device playlists.
+    val device = remember(youtubeEligible, offlineEligible) {
+        youtubeEligible.isEmpty() && offlineEligible.isNotEmpty()
+    }
+    val compatible = remember(device, youtubeEligible, offlineEligible) {
+        if (device) offlineEligible else youtubeEligible
+    }
     val incompatible = selected.size - compatible.size
     var submitted by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
@@ -56,10 +78,22 @@ fun QueuePlaylistPicker(
     }
 
     LaunchedEffect(Unit) {
-        if (selected.isEmpty()) cancel() else if (!device) viewModel.loadPlaylists()
+        when {
+            selected.isEmpty() -> cancel()
+            compatible.isEmpty() -> {
+                if (!signedIn && !localOnly && selected.any { it.hasYouTubeIdentity() }) {
+                    onNotice(context.getString(R.string.sign_in_youtube_music))
+                } else {
+                    val base = context.getString(R.string.queue_playlist_added, 0, selected.size)
+                    onNotice(context.getString(R.string.queue_playlist_partial, base, incompatible, 0, 0))
+                }
+                cancel()
+            }
+            !device -> viewModel.loadPlaylists()
+        }
     }
     // Keep the transaction composed even though the picker is no longer drawn.
-    if (finished || selected.isEmpty()) return
+    if (finished || selected.isEmpty() || compatible.isEmpty()) return
 
     val choices = if (device) {
         val playlists by OfflinePlaylists.playlists.collectAsState()
@@ -77,7 +111,7 @@ fun QueuePlaylistPicker(
             }
         }
     } else {
-        viewModel.playlists.collectAsState().value
+        viewModel.editablePickerPlaylists.collectAsState().value
     }
     val loading = if (device) false else viewModel.playlistsLoading.collectAsState().value
 
@@ -122,10 +156,6 @@ fun QueuePlaylistPicker(
         },
     )
 }
-
-/** Match MainActivity's existing single-song dispatcher, not generic locality. */
-private fun usesDevicePlaylist(song: Song): Boolean = song.localUri != null &&
-    (song.videoId.startsWith("content://") || song.videoId.startsWith("file://"))
 
 /**
  * Adds [songs] to the device playlists picked, counting songs rather than

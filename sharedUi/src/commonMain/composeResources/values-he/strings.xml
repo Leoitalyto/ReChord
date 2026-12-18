@@ -50,34 +50,6 @@
     <string name="lyrics_already_in_language">המילים כבר ב%1$s</string>
     <string name="lyrics_already_romanized">המילים האלה כבר כתובות באותיות לטיניות</string>
     <string name="lyrics_by">מילים מאת %1$s</string>
-    <string-array name="lyrics_intro_lines">
-        <item>הקצב מתקרב</item>
-        <item>השיר מתחיל</item>
-        <item>מתחממים</item>
-        <item>קובעים את האווירה</item>
-        <item>קודם בס, אחר כך מילים</item>
-        <item>חכה לזה</item>
-        <item>תרגיש את ההתגברות</item>
-        <item>רק הגרוב בינתיים</item>
-        <item>הפזמון בדרך</item>
-        <item>תן לזה לנשום</item>
-        <item>הכן את השירה</item>
-        <item>תווים ראשונים</item>
-    </string-array>
-    <string-array name="lyrics_loading_lines">
-        <item>משיג את המילים</item>
-        <item>מוצא את המילים</item>
-        <item>מביא את הבתים</item>
-        <item>המילים נטענות</item>
-        <item>בודק את דף המילים</item>
-        <item>מחפש בספר השירים</item>
-        <item>מסדר את המילים</item>
-        <item>מילים בדרך</item>
-        <item>בודק בארכיונים</item>
-        <item>מוצא את המילים הנכונות</item>
-        <item>המילים מתחברות</item>
-        <item>כמעט מצאתי את המילים</item>
-    </string-array>
     <string name="lyrics_not_available">מילים לא זמינות</string>
     <string name="lyrics_offset">Lyrics offset</string>
     <string name="lyrics_offset_description">Positive values show lyrics later</string>
@@ -98,6 +70,7 @@
     <string name="more">עוד</string>
     <string name="next_from">הבא מתוך: %1$s</string>
     <string name="next_in_queue">הבא בתור</string>
+    <string name="added_to_queue">נוסף לתור</string>
     <string name="no_lyrics_for_track">אין מילים לרצועה זו</string>
     <string name="no_lyrics_found">לא נמצאו מילים</string>
     <string name="now_playing">מתנגן כעת</string>
@@ -205,10 +178,12 @@
     <string name="search_library_no_results">אין דבר במוזיקה המקומית שתואם ל-„%1$s”.</string>
     <string name="listen_together_subtitle">שתפו קוד ונגנו את אותה מוזיקה, יחד</string>
     <string name="now_playing_layout">פריסת הנגן</string>
+    <string name="now_playing_layout_settings_hint">להגדרות עיצוב מלאות, עבור אל הגדרות &gt; מראה &gt; פריסת הנגן</string>
     <string name="lyrics_style">סגנון המילים</string>
     <string name="layout_default">ברירת מחדל</string>
     <string name="layout_vinyl">תקליט</string>
     <string name="layout_poster">כרזה</string>
+    <string name="layout_tape_deck">טייפ</string>
     <string name="apply_layout">החלה</string>
     <string name="video_mode">מצב וידאו</string>
     <string name="video_searching">מחפש קליפ…</string>
@@ -275,4 +250,19 @@
     <string name="autoplay_mode_discovery">גילוי</string>
     <string name="mixes_yours">המיקסים שלך</string>
     <string name="mixes_none">עדיין אין מיקסים. המשיכו להאזין ו-YouTube Music ייצור עבורכם מיקסים.</string>
+    <string name="tape_deck_reel_finish">גימור הסלילים</string>
+    <string name="tape_deck_finish_aluminum">אלומיניום מוברש</string>
+    <string name="tape_deck_finish_black">שחור מאולגן</string>
+    <string name="tape_deck_finish_gold">זהב שמפניה</string>
+    <string name="tape_deck_finish_chrome">כרום מבריק</string>
+    <string name="tape_deck_finish_smoked">שקוף מעושן</string>
+    <string name="tape_deck_reel_color">צבע הסלילים</string>
+    <string name="tape_deck_color_natural">טבעי</string>
+    <string name="tape_deck_album_cover">עטיפת האלבום</string>
+    <string name="tape_deck_cover_center">מרכז</string>
+    <string name="tape_deck_cover_whole_reel">כל הסליל</string>
+    <string name="tape_deck_cover_full">עטיפה מלאה</string>
+    <string name="tape_deck_tape_color">צבע הסרט</string>
+    <string name="tape_deck_tape_brown">חום קלאסי</string>
+    <string name="tape_deck_tape_black">שחור עמוק</string>
 </resources>

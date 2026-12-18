@@ -2,13 +2,18 @@ package com.music.bitchord.data.model
 
 /** Tier of an item in the playback queue. */
 enum class QueueTier {
-    /** Explicitly queued by user ("Play Next", "Add to Queue", or preserved user queue). */
+    /** Explicitly queued by user to play next ("Play Next"). */
     USER_QUEUE,
     /** Part of the active Album, Playlist, or Artist collection context. */
     CONTEXT,
-    /** Dynamically generated radio recommendations appended when context/user queue ends. */
+    /** Explicitly added to the end of the current playlist/album ("Add to Queue"), before AutoPlay. */
+    APPEND_QUEUE,
+    /** Dynamically generated radio recommendations appended when context and manual queues end. */
     AUTOPLAY,
 }
+
+/** True when this tier is a listener-queued entry (either Play Next or Add to Queue). */
+fun QueueTier.isManualQueue(): Boolean = this == QueueTier.USER_QUEUE || this == QueueTier.APPEND_QUEUE
 
 /** Identity of one occurrence in a live queue, independent of its timeline index. */
 data class QueueEntryIdentity(
@@ -158,6 +163,10 @@ data class Song(
      */
     val playlistAddedOrdinal: Long? = null,
     val localAlbumArtist: String? = null,
+    val localTitleSort: String? = null,
+    val localArtistSort: String? = null,
+    val localAlbumSort: String? = null,
+    val localAlbumArtistSort: String? = null,
     val localDiscNumber: Int? = null,
     val localAlbumArtwork: String? = null,
     val localGenre: String? = null,
@@ -179,6 +188,19 @@ data class Song(
 ) {
     /** Legacy derived property: true if and only if [queueTier] is [QueueTier.AUTOPLAY]. */
     val fromAutoplay: Boolean get() = queueTier == QueueTier.AUTOPLAY
+
+    /**
+     * True when this song plays directly from device storage, a saved download,
+     * SMB, or WebDAV rather than an online streaming resolver.
+     */
+    val isDirectFilePlayback: Boolean
+        get() = !localUri.isNullOrBlank() ||
+            !localPath.isNullOrBlank() ||
+            videoId.startsWith("content://") ||
+            videoId.startsWith("file://") ||
+            videoId.startsWith("/") ||
+            videoId.startsWith("smb:") ||
+            videoId.startsWith("webdav:")
 
     /** Backward-compatibility constructor for callers passing legacy [fromAutoplay]. */
     constructor(
@@ -337,6 +359,9 @@ fun String?.durationMillis(): Long {
 /** As [Song.artworkAt], for artwork that isn't a track's. */
 fun String?.artworkAt(px: Int): String? {
     if (this == null) return null
+    if (startsWith("localcover:") || startsWith("file:") || startsWith("content:") || startsWith("smb://")) {
+        return this
+    }
     val sized = this.replace(SIZE_HINT, "w$px-h$px")
     return when {
         isGoogleImageHost(this) -> sized.replace(PARAM_SIZE_HINT, "=s$px")

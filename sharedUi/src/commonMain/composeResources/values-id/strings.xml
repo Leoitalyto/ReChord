@@ -50,34 +50,6 @@
     <string name="lyrics_already_in_language">Lirik ini sudah dalam %1$s</string>
     <string name="lyrics_already_romanized">Lirik ini sudah memakai huruf Latin</string>
     <string name="lyrics_by">Lirik oleh %1$s</string>
-    <string-array name="lyrics_intro_lines">
-        <item>Ketukan mulai terasa</item>
-        <item>Lagu segera dimulai</item>
-        <item>Pemanasan dulu</item>
-        <item>Membangun suasana</item>
-        <item>Bass dulu, kata-kata menyusul</item>
-        <item>Tunggu saja</item>
-        <item>Rasakan build-nya</item>
-        <item>Groove-nya dulu ya</item>
-        <item>Reff-nya segera tiba</item>
-        <item>Biarkan mengalir</item>
-        <item>Vokal segera masuk</item>
-        <item>Nada pertama masuk</item>
-    </string-array>
-    <string-array name="lyrics_loading_lines">
-        <item>Mengambil lirik</item>
-        <item>Mencari kata-katanya</item>
-        <item>Mengambil baitnya</item>
-        <item>Lirik sedang dimuat</item>
-        <item>Memeriksa lembar lirik</item>
-        <item>Menelusuri buku lagu</item>
-        <item>Menyusun liriknya</item>
-        <item>Kata-katanya segera tiba</item>
-        <item>Memeriksa arsip</item>
-        <item>Mencari kata yang pas</item>
-        <item>Lirik mulai tersusun</item>
-        <item>Hampir menemukan kata-katanya</item>
-    </string-array>
     <string name="lyrics_not_available">Lirik tidak tersedia</string>
     <string name="lyrics_offset">Lyrics offset</string>
     <string name="lyrics_offset_description">Positive values show lyrics later</string>
@@ -98,6 +70,7 @@
     <string name="more">Lainnya</string>
     <string name="next_from">Berikutnya dari: %1$s</string>
     <string name="next_in_queue">Berikutnya di antrean</string>
+    <string name="added_to_queue">Ditambahkan ke antrean</string>
     <string name="no_lyrics_for_track">Tidak ada lirik untuk trek ini</string>
     <string name="no_lyrics_found">Lirik tidak ditemukan</string>
     <string name="now_playing">Sedang diputar</string>
@@ -205,10 +178,12 @@
     <string name="search_library_no_results">Tidak ada di Musik Lokal yang cocok dengan “%1$s”.</string>
     <string name="listen_together_subtitle">Bagikan kode dan putar musik yang sama, serempak</string>
     <string name="now_playing_layout">Tata letak pemutar</string>
+    <string name="now_playing_layout_settings_hint">Untuk pengaturan tampilan lengkap, buka Pengaturan &gt; Tampilan &gt; Tata letak pemutar</string>
     <string name="lyrics_style">Gaya lirik</string>
     <string name="layout_default">Bawaan</string>
     <string name="layout_vinyl">Vinil</string>
     <string name="layout_poster">Poster</string>
+    <string name="layout_tape_deck">Tape deck</string>
     <string name="apply_layout">Terapkan</string>
     <string name="video_mode">Mode video</string>
     <string name="video_searching">Mencari video musik…</string>
@@ -275,4 +250,19 @@
     <string name="autoplay_mode_discovery">Temukan</string>
     <string name="mixes_yours">Mix Anda</string>
     <string name="mixes_none">Belum ada mix. Terus dengarkan dan YouTube Music akan membuatkannya untuk Anda.</string>
+    <string name="tape_deck_reel_finish">Lapisan gulungan</string>
+    <string name="tape_deck_finish_aluminum">Aluminium sikat</string>
+    <string name="tape_deck_finish_black">Hitam anodisasi</string>
+    <string name="tape_deck_finish_gold">Emas sampanye</string>
+    <string name="tape_deck_finish_chrome">Krom mengilap</string>
+    <string name="tape_deck_finish_smoked">Bening berasap</string>
+    <string name="tape_deck_reel_color">Warna gulungan</string>
+    <string name="tape_deck_color_natural">Alami</string>
+    <string name="tape_deck_album_cover">Sampul album</string>
+    <string name="tape_deck_cover_center">Tengah</string>
+    <string name="tape_deck_cover_whole_reel">Seluruh gulungan</string>
+    <string name="tape_deck_cover_full">Sampul penuh</string>
+    <string name="tape_deck_tape_color">Warna pita</string>
+    <string name="tape_deck_tape_brown">Cokelat klasik</string>
+    <string name="tape_deck_tape_black">Hitam pekat</string>
 </resources>

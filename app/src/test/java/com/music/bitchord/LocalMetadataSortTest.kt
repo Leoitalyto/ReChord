@@ -2,12 +2,17 @@ package com.music.bitchord
 
 import com.music.bitchord.data.FastAudioTagReader
 import com.music.bitchord.data.LocalAlphabet
+import com.music.bitchord.data.LocalGroup
 import com.music.bitchord.data.LocalGroups
 import com.music.bitchord.data.LocalTagWriter
+import com.music.bitchord.data.PlaylistSnapshotCache
+import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.parseDurationSeconds
 import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.data.settings.SongSort
 import com.music.bitchord.data.smb.SmbTagCache
+import com.music.bitchord.data.sortedForDetailPage
 import com.music.bitchord.data.sortedForLibrary
 import com.music.bitchord.data.sortedLocalGroups
 import com.music.bitchord.download.Downloads
@@ -580,5 +585,121 @@ class LocalMetadataSortTest {
         )
         val badMp4 = mp4Box("ilst", mp4Box("gnre", badGnrePayload))
         assertNull(FastAudioTagReader.readStream(ByteArrayInputStream(badMp4), "m4a"))
+    }
+
+    // ── Online Playlist & Shared Sorting Regression Tests ────────────────
+
+    @Test
+    fun `online user playlists default oldest-first while Liked Music defaults newest-first`() {
+        val rows = listOf(
+            Song(videoId = "first", title = "First", artist = "A", thumbnailUrl = null),
+            Song(videoId = "second", title = "Second", artist = "A", thumbnailUrl = null),
+            Song(videoId = "third", title = "Third", artist = "A", thumbnailUrl = null),
+        )
+        assertEquals(
+            listOf("third", "second", "first"),
+            rows.sortedForDetailPage(SongSort.DATE_ADDED_DESC, defaultDateOrderNewestFirst = false).map { it.videoId },
+        )
+        assertEquals(
+            listOf("first", "second", "third"),
+            rows.sortedForDetailPage(SongSort.DATE_ADDED_ASC, defaultDateOrderNewestFirst = false).map { it.videoId },
+        )
+        assertEquals(
+            listOf("first", "second", "third"),
+            rows.sortedForDetailPage(SongSort.DATE_ADDED_DESC, defaultDateOrderNewestFirst = true).map { it.videoId },
+        )
+    }
+
+    @Test
+    fun `PlaylistSnapshotCache chronology v1 to v2 migration re-baselines user playlists but preserves VLLM`() {
+        // Legacy chronology v1 JSON (no chronologyVersion field) had inverted ordinals on user playlists.
+        val legacyUserJson = """
+            {
+              "schema": 1,
+              "listener": "acc:prof",
+              "browseId": "VLPLuser123",
+              "checkedAt": 1000,
+              "songs": [
+                {"videoId": "oldest", "title": "Old", "artist": "A", "playlistAddedOrdinal": 3},
+                {"videoId": "mid", "title": "Mid", "artist": "A", "playlistAddedOrdinal": 2},
+                {"videoId": "newest", "title": "New", "artist": "A", "playlistAddedOrdinal": 1}
+              ]
+            }
+        """.trimIndent()
+        val migratedUser = PlaylistSnapshotCache.decodeSnapshotJson(legacyUserJson, "acc:prof", "VLPLuser123")
+        assertNotNull(migratedUser)
+        assertEquals(listOf(1L, 2L, 3L), migratedUser!!.songs.map { it.playlistAddedOrdinal })
+        assertEquals(
+            listOf("newest", "mid", "oldest"),
+            migratedUser.songs.sortedForDetailPage(SongSort.DATE_ADDED_DESC, defaultDateOrderNewestFirst = false).map { it.videoId },
+        )
+
+        // Legacy VLLM with a corrupted tail ordinal (e.g. old song uncovered at bottom getting
+        // highest ordinal 999) is healed back to authoritative newest-first order [3, 2, 1].
+        val corruptedLikedJson = """
+            {
+              "schema": 1,
+              "listener": "acc:prof",
+              "browseId": "VLLM",
+              "checkedAt": 1000,
+              "songs": [
+                {"videoId": "newest", "title": "New", "artist": "A", "playlistAddedOrdinal": 3},
+                {"videoId": "mid", "title": "Mid", "artist": "A", "playlistAddedOrdinal": 2},
+                {"videoId": "ancient-tail", "title": "Old", "artist": "A", "playlistAddedOrdinal": 999}
+              ]
+            }
+        """.trimIndent()
+        val migratedLiked = PlaylistSnapshotCache.decodeSnapshotJson(corruptedLikedJson, "acc:prof", "VLLM")
+        assertNotNull(migratedLiked)
+        assertEquals(listOf(3L, 2L, 1L), migratedLiked!!.songs.map { it.playlistAddedOrdinal })
+        assertEquals(
+            listOf("newest", "mid", "ancient-tail"),
+            migratedLiked.songs.sortedForDetailPage(SongSort.DATE_ADDED_DESC, defaultDateOrderNewestFirst = true).map { it.videoId },
+        )
+    }
+
+    @Test
+    fun `parseDurationSeconds parses human-readable podcast runtimes alongside colon formats`() {
+        assertEquals(225, parseDurationSeconds("3:45"))
+        assertEquals(3725, parseDurationSeconds("1:02:05"))
+        assertEquals(2 * 3600 + 43 * 60, parseDurationSeconds("2 hr 43 min"))
+        assertEquals(45 * 60, parseDurationSeconds("45 min"))
+        assertEquals(3600 + 12 * 60, parseDurationSeconds("1h 12m"))
+        assertNull(parseDurationSeconds("not a duration"))
+    }
+
+    @Test
+    fun `zero timestamps and blank artists sort last in both ascending and descending orders`() {
+        val songs = listOf(
+            Song(videoId = "zero", title = "A", artist = "", thumbnailUrl = null, localDateAddedSeconds = 0L, localDateModifiedSeconds = 0L),
+            Song(videoId = "old", title = "B", artist = "Alpha", thumbnailUrl = null, localDateAddedSeconds = 100L, localDateModifiedSeconds = 100L),
+            Song(videoId = "new", title = "C", artist = "Zeta", thumbnailUrl = null, localDateAddedSeconds = 500L, localDateModifiedSeconds = 500L),
+        )
+        assertEquals(listOf("new", "old", "zero"), songs.sortedForLibrary(LocalMusicSort.DATE_ADDED).map { it.videoId })
+        assertEquals(listOf("old", "new", "zero"), songs.sortedForLibrary(LocalMusicSort.DATE_ADDED_OLDEST).map { it.videoId })
+        assertEquals(listOf("new", "old", "zero"), songs.sortedForLibrary(LocalMusicSort.DATE_MODIFIED).map { it.videoId })
+        assertEquals(listOf("old", "new", "zero"), songs.sortedForLibrary(LocalMusicSort.DATE_MODIFIED_OLDEST).map { it.videoId })
+        assertEquals(listOf("old", "new", "zero"), songs.sortedForDetailPage(SongSort.DATE_ADDED_ASC).map { it.videoId })
+        assertEquals(listOf("new", "old", "zero"), songs.sortedForDetailPage(SongSort.DATE_ADDED_DESC).map { it.videoId })
+        assertEquals(listOf("old", "new", "zero"), songs.sortedForDetailPage(SongSort.ARTIST_ASC).map { it.videoId })
+        assertEquals(listOf("new", "old", "zero"), songs.sortedForDetailPage(SongSort.ARTIST_DESC).map { it.videoId })
+    }
+
+    @Test
+    fun `sortedLocalGroups keeps Offline Liked playlist pinned first under any sort`() {
+        val alphabet = LocalAlphabet(Locale.US, ignoreThe = false)
+        val groups = listOf(
+            LocalGroup("local:offline:p1", "Alpha", "", null, BrowseType.PLAYLIST, emptyList()),
+            LocalGroup("local:offline:liked", "Liked songs", "", null, BrowseType.PLAYLIST, emptyList()),
+            LocalGroup("local:offline:p2", "Zebra", "", null, BrowseType.PLAYLIST, emptyList()),
+        )
+        assertEquals(
+            listOf("local:offline:liked", "local:offline:p1", "local:offline:p2"),
+            groups.sortedLocalGroups(LocalMusicSort.TITLE_ASC, alphabet).map { it.browseId },
+        )
+        assertEquals(
+            listOf("local:offline:liked", "local:offline:p2", "local:offline:p1"),
+            groups.sortedLocalGroups(LocalMusicSort.TITLE_DESC, alphabet).map { it.browseId },
+        )
     }
 }

@@ -35,13 +35,10 @@ object LocalMediaRepository {
     // `mp4`/`webm` are allowed for audio-only containers (Dolby AC-4, E-AC-3,
     // ALAC, Opus), and direct filesystem/SAF scans explicitly verify that no
     // video track is present before indexing them.
-    private val localMusicExtensions = setOf(
-        "mp3", "m4a", "mp4", "flac", "wav", "aiff", "aif", "wv", "ape",
-        "ogg", "opus", "aac", "webm", "dsf", "dff",
-    )
+    private val localMusicExtensions = AudioFileFormats.SCAN_EXTENSIONS
 
     /** Extensions that can carry a video track and must be verified on direct/SAF scans. */
-    internal val possibleVideoExtensions = setOf("mp4", "webm")
+    internal val possibleVideoExtensions = AudioFileFormats.POSSIBLE_VIDEO_EXTENSIONS
 
     /** Always excluded regardless of [AppSettings.filterNonMusicAudio] so videos never enter Local Music. */
     private val videoPathSegments = listOf(
@@ -249,19 +246,9 @@ object LocalMediaRepository {
     }
 
     /**
-     * A way for a build to look beyond MediaStore — the Android TV app reads USB
-     * drives MediaStore does not index. Handed what MediaStore found (nothing,
-     * without the storage permission) and returns the list to use. Null on the
-     * phone, where MediaStore is the whole story.
-     */
-    @Volatile
-    var extraLocalMusic: (suspend (Context, List<Song>) -> List<Song>)? = null
-
-    /**
-     * Queries MediaStore for all audio files available on the device.
+     * Queries the unified [LocalLibraryIndex] for all audio files available on the device.
      */
     suspend fun getLocalMusic(context: Context): List<Song> = withContext(Dispatchers.IO) {
-        if (extraLocalMusic != null) return@withContext scanLocalMusic(context)
         LocalLibraryIndex.get(context)
     }
 
@@ -484,6 +471,8 @@ object LocalMediaRepository {
                                 onFile = ::addDiscovered,
                                 onPlaylistFile = ::addPlaylistFile,
                                 onCueFile = ::addCueFile,
+                                onDirectoryCovers = ::recordDirectoryCovers,
+                                onUnavailable = { unavailableVolumes = true },
                             )
                         }
                     } else {
@@ -622,17 +611,23 @@ object LocalMediaRepository {
         val ext = item.displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val mustVerifyNoVideo = ext in possibleVideoExtensions
 
-        var fastTags: FastAudioTagReader.FastTags? = null
-        if (!mustVerifyNoVideo) {
-            fastTags = if (item.uri.startsWith("file://") && item.path != null) {
-                FastAudioTagReader.readFile(File(item.path))
-            } else {
-                runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { stream ->
-                        FastAudioTagReader.readStream(stream, ext, item.sizeBytes)
-                    }
-                }.getOrNull()
-            }
+        val fastTags: FastAudioTagReader.FastTags? = if (item.uri.startsWith("file://") && item.path != null) {
+            FastAudioTagReader.readFile(File(item.path))
+        } else {
+            runCatching {
+                context.contentResolver.openFileDescriptor(Uri.parse(item.uri), "r")?.use { pfd ->
+                    FastAudioTagReader.readFileDescriptor(pfd.fileDescriptor, ext, item.sizeBytes)
+                }
+            }.getOrNull() ?: runCatching {
+                context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { stream ->
+                    FastAudioTagReader.readStream(stream, ext, item.sizeBytes)
+                }
+            }.getOrNull()
+        }
+
+        if (mustVerifyNoVideo && fastTags?.hasVideoTrack == true) {
+            onRejected()
+            return null
         }
 
         var title = fastTags?.title
@@ -649,9 +644,10 @@ object LocalMediaRepository {
         var hasVideo = false
 
         // Fall back to the shared LocalAudioMetadata retriever contract for containers
-        // FastAudioTagReader doesn't parse (WV/APE/WebM/trailing-moov SAF MP4) or when
-        // video-track verification is required.
-        val needsFallback = mustVerifyNoVideo ||
+        // FastAudioTagReader doesn't parse (WV/APE/unprobed SAF) or when container-level
+        // video-track verification could not prove audio-only status.
+        val verifyVideoViaRetriever = mustVerifyNoVideo && fastTags?.hasVideoTrack == null
+        val needsFallback = verifyVideoViaRetriever ||
             fastTags == null ||
             (title == null && artist == null && albumName == null && durationMs <= 0L)
 
@@ -661,7 +657,7 @@ object LocalMediaRepository {
                 context = context,
                 file = retrieverFile,
                 uriString = item.uri,
-                verifyNoVideo = mustVerifyNoVideo,
+                verifyNoVideo = verifyVideoViaRetriever,
             )
             hasVideo = ret.hasVideo
             if (!hasVideo) {
@@ -703,8 +699,14 @@ object LocalMediaRepository {
         val modSec = item.lastModifiedMs.takeIf { it > 0L }?.div(1_000L)
 
         val channels = fastTags?.channels
-        val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
-        val hiRes = FastAudioTagReader.isHiResAudio(ext, sampleRateHz, bitsPerSample)
+        val formatLabel = AudioFileFormats.displayFormat(ext, fastTags?.codec)
+        val hiRes = FastAudioTagReader.isHiResAudio(
+            extension = ext,
+            sampleRateHz = sampleRateHz,
+            bitsPerSample = bitsPerSample,
+            codec = fastTags?.codec,
+            isLossless = fastTags?.isLossless,
+        )
 
         val baseSong = Song(
             videoId = videoIdByUri[item.uri] ?: item.uri,
@@ -720,6 +722,10 @@ object LocalMediaRepository {
             trackNumber = trackNumber,
             sourceHiRes = hiRes,
             localAlbumArtist = albumArtist,
+            localTitleSort = fastTags?.titleSort.cleanTag(),
+            localArtistSort = fastTags?.artistSort.cleanTag(),
+            localAlbumSort = fastTags?.albumSort.cleanTag(),
+            localAlbumArtistSort = fastTags?.albumArtistSort.cleanTag(),
             localDiscNumber = discNumber,
             localSampleRateHz = sampleRateHz,
             localBitsPerSample = bitsPerSample,
@@ -748,18 +754,23 @@ object LocalMediaRepository {
      * `localFormat`, `localFileSizeBytes`, `sourceHiRes`, and ReplayGain tags.
      */
     internal fun enrichMediaStoreSpecs(song: Song, sizeBytes: Long, context: Context? = null): Song {
-        val ext = song.localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
-        val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
+        val ext = resolveLocalExtension(song, context)
+        val formatLabel = AudioFileFormats.displayFormat(ext)
         // Read fast binary headers (~0.1 ms, seek-backed for FLAC/MP3/MP4) so embedded tags,
         // lossless specs, ReplayGain tags, and missing genre/year/sample-rate fields are indexed.
-        val readHeader = ext in setOf(
-            "flac", "wav", "aiff", "aif", "dsf", "alac", "m4a",
-            "mp3", "ogg", "oga", "opus", "mp4", "aac",
-        )
+        val readHeader = ext in AudioFileFormats.FAST_HEADER_EXTENSIONS
         val file = song.localPath?.let(::File)?.takeIf { it.canRead() }
-        val fast = if (readHeader && file != null) FastAudioTagReader.readFile(file) else null
+        val fast = if (readHeader) {
+            when {
+                file != null -> FastAudioTagReader.readFile(file)
+                context != null && !song.localUri.isNullOrBlank() -> readFastTagsFromUri(context, song.localUri!!, ext)
+                else -> null
+            }
+        } else {
+            null
+        }
         val enriched = mergeMediaStoreFastTags(song, fast, formatLabel, sizeBytes)
-        if (fast != null || context == null || ext !in setOf("wv", "ape", "webm", "mka", "wma")) {
+        if (fast != null || context == null || ext !in setOf("wv", "ape", "webm", "mka", "ac3", "eac3", "dts", "amr", "3gp")) {
             return enriched
         }
         val ret = LocalAudioMetadata.extractFromRetriever(
@@ -774,7 +785,7 @@ object LocalMediaRepository {
             localYear = enriched.localYear ?: ret.year,
             localSampleRateHz = sr,
             localBitsPerSample = bps,
-            sourceHiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps),
+            sourceHiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps, fast?.codec, fast?.isLossless),
         )
     }
 
@@ -788,30 +799,40 @@ object LocalMediaRepository {
         val sr = fast?.sampleRateHz ?: song.localSampleRateHz
         val bps = fast?.bitsPerSample ?: song.localBitsPerSample
         val ch = fast?.channels ?: song.localChannels
-        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps)
+        val resolvedFormat = AudioFileFormats.displayFormat(ext, fast?.codec) ?: formatLabel
+        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps, fast?.codec, fast?.isLossless)
         val embeddedTitle = fast?.title.cleanTag()?.removeAudioExtension()
         val embeddedArtist = fast?.artist.cleanTag()
         val embeddedAlbum = fast?.album.cleanTag()
         val embeddedAlbumArtist = fast?.albumArtist.cleanTag()
+        val embeddedTitleSort = fast?.titleSort.cleanTag()
+        val embeddedArtistSort = fast?.artistSort.cleanTag()
+        val embeddedAlbumSort = fast?.albumSort.cleanTag()
+        val embeddedAlbumArtistSort = fast?.albumArtistSort.cleanTag()
         val embeddedGenre = fast?.genre.cleanTag()
         val embeddedYear = fast?.year?.takeIf { it in 1000..2999 }
         val embeddedTrack = fast?.trackNumber?.takeIf { it > 0 }
         val embeddedDisc = fast?.discNumber?.takeIf { it > 0 }
+        val authoritative = fast?.hasMetadataBlock == true
         return song.copy(
             title = embeddedTitle ?: song.title,
             artist = embeddedArtist ?: song.artist,
-            albumName = embeddedAlbum ?: song.albumName,
-            localAlbumArtist = embeddedAlbumArtist ?: song.localAlbumArtist,
-            trackNumber = embeddedTrack ?: song.trackNumber,
-            localDiscNumber = embeddedDisc ?: song.localDiscNumber,
+            albumName = if (authoritative) embeddedAlbum else (embeddedAlbum ?: song.albumName),
+            localAlbumArtist = if (authoritative) embeddedAlbumArtist else (embeddedAlbumArtist ?: song.localAlbumArtist),
+            localTitleSort = if (authoritative) embeddedTitleSort else (embeddedTitleSort ?: song.localTitleSort),
+            localArtistSort = if (authoritative) embeddedArtistSort else (embeddedArtistSort ?: song.localArtistSort),
+            localAlbumSort = if (authoritative) embeddedAlbumSort else (embeddedAlbumSort ?: song.localAlbumSort),
+            localAlbumArtistSort = if (authoritative) embeddedAlbumArtistSort else (embeddedAlbumArtistSort ?: song.localAlbumArtistSort),
+            trackNumber = if (authoritative) embeddedTrack else (embeddedTrack ?: song.trackNumber),
+            localDiscNumber = if (authoritative) embeddedDisc else (embeddedDisc ?: song.localDiscNumber),
             sourceHiRes = hiRes,
             localSampleRateHz = sr,
             localBitsPerSample = bps,
             localChannels = ch,
-            localFormat = formatLabel ?: song.localFormat,
+            localFormat = resolvedFormat ?: song.localFormat,
             localFileSizeBytes = sizeBytes.takeIf { it > 0L } ?: song.localFileSizeBytes,
-            localGenre = embeddedGenre ?: song.localGenre,
-            localYear = embeddedYear ?: song.localYear,
+            localGenre = if (authoritative) embeddedGenre else (embeddedGenre ?: song.localGenre),
+            localYear = if (authoritative) embeddedYear else (embeddedYear ?: song.localYear),
             localReplayGainTrackDb = song.localReplayGainTrackDb ?: fast?.replayGainTrackDb,
             localReplayGainAlbumDb = song.localReplayGainAlbumDb ?: fast?.replayGainAlbumDb,
             localReplayGainTrackPeak = song.localReplayGainTrackPeak ?: fast?.replayGainTrackPeak,
@@ -899,6 +920,19 @@ object LocalMediaRepository {
         }
     }
 
+    private data class FileDirNode(
+        val dir: File,
+        val depth: Int,
+        val inheritedCovers: List<LocalArtwork.SidecarCover> = emptyList(),
+    )
+
+    private data class SafDirNode(
+        val docId: String,
+        val dirPath: String,
+        val depth: Int,
+        val inheritedCovers: List<LocalArtwork.SidecarCover> = emptyList(),
+    )
+
     private suspend fun walkFileFolder(
         root: File,
         includeSubfolders: Boolean,
@@ -912,21 +946,23 @@ object LocalMediaRepository {
         onCueFile: (DiscoveredPlaylistFile) -> Unit = {},
         onDirectoryCovers: (dirPath: String, canonicalPath: String, covers: List<LocalArtwork.SidecarCover>) -> Unit = { _, _, _ -> },
     ) {
-        val stack = ArrayDeque<Pair<File, Int>>()
+        val stack = ArrayDeque<FileDirNode>()
         val visitedDirs = HashSet<String>()
-        stack.addLast(root to 0)
+        stack.addLast(FileDirNode(dir = root, depth = 0))
 
         while (stack.isNotEmpty()) {
             if (isCancelled()) throw kotlinx.coroutines.CancellationException()
             coroutineContext.ensureActive()
-            val (dir, depth) = stack.removeLast()
+            val node = stack.removeLast()
+            val dir = node.dir
+            val depth = node.depth
             val canonical = runCatching { dir.canonicalPath }.getOrNull() ?: dir.absolutePath
             if (!visitedDirs.add(canonical)) continue
             if (isPathExcluded(canonical, excludedFolders)) continue
             val entries = runCatching { dir.listFiles() }.getOrNull() ?: continue
             if (respectNomedia && entries.any { it.isFile && it.name.equals(".nomedia", ignoreCase = true) }) continue
 
-            val sidecars = entries.asSequence()
+            val directSidecars = entries.asSequence()
                 .filter { it.isFile && LocalArtwork.isCoverFileName(it.name) }
                 .sortedWith(
                     compareBy<File> { LocalArtwork.coverSortOrder(it.name) }
@@ -940,7 +976,47 @@ object LocalMediaRepository {
                     )
                 }
                 .toList()
+            val ownSidecars = if (directSidecars.isNotEmpty()) {
+                directSidecars
+            } else {
+                entries.asSequence()
+                    .filter {
+                        it.isDirectory && !it.name.startsWith(".") &&
+                            LocalArtworkDecoration.isArtworkSubfolderName(it.name)
+                    }
+                    .sortedBy { it.name.lowercase(Locale.ROOT) }
+                    .flatMap { sub ->
+                        val subCanon = runCatching { sub.canonicalPath }.getOrNull() ?: sub.absolutePath
+                        if (isPathExcluded(subCanon, excludedFolders)) return@flatMap emptySequence()
+                        val subEntries = runCatching { sub.listFiles() }.getOrNull() ?: return@flatMap emptySequence()
+                        if (respectNomedia && subEntries.any { it.isFile && it.name.equals(".nomedia", ignoreCase = true) }) {
+                            return@flatMap emptySequence()
+                        }
+                        subEntries.asSequence().filter { it.isFile && LocalArtwork.isCoverFileName(it.name) }
+                    }
+                    .sortedWith(
+                        compareBy<File> { LocalArtwork.coverSortOrder(it.name) }
+                            .thenByDescending { it.length() }
+                            .thenBy { it.name.lowercase(Locale.ROOT) },
+                    )
+                    .map { file ->
+                        LocalArtwork.SidecarCover(
+                            source = "file:${file.path}",
+                            signature = "${file.name}:${file.lastModified()}:${file.length()}",
+                        )
+                    }
+                    .toList()
+            }
+            val sidecars = when {
+                ownSidecars.isNotEmpty() -> ownSidecars
+                LocalArtworkDecoration.isDiscSubfolderName(dir.name) ->
+                    node.inheritedCovers.ifEmpty {
+                        if (depth == 0) LocalArtworkDecoration.scanParentAlbumCovers(dir) else emptyList()
+                    }
+                else -> emptyList()
+            }
             onDirectoryCovers(dir.path, canonical, sidecars)
+            val canPassToDiscChild = sidecars.isNotEmpty() && !LocalArtworkDecoration.isStorageRootDirectory(dir)
 
             for (entry in entries) {
                 if (isCancelled()) throw kotlinx.coroutines.CancellationException()
@@ -955,7 +1031,12 @@ object LocalMediaRepository {
                     val childPath = "${entry.path.replace('\\', '/').lowercase(Locale.ROOT)}/"
                     if (videoPathSegments.any(childPath::contains)) continue
                     if (filterNonMusic && nonMusicPathSegments.any(childPath::contains)) continue
-                    stack.addLast(entry to depth + 1)
+                    val childInherited = if (canPassToDiscChild && LocalArtworkDecoration.isDiscSubfolderName(name)) {
+                        sidecars
+                    } else {
+                        emptyList()
+                    }
+                    stack.addLast(FileDirNode(dir = entry, depth = depth + 1, inheritedCovers = childInherited))
                 } else if (entry.isFile) {
                     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     if (ext == "cue") {
@@ -1016,9 +1097,17 @@ object LocalMediaRepository {
         onFile: (DiscoveredAudioFile) -> Unit,
         onPlaylistFile: (DiscoveredPlaylistFile) -> Unit = {},
         onCueFile: (DiscoveredPlaylistFile) -> Unit = {},
+        onDirectoryCovers: (String, String, List<LocalArtwork.SidecarCover>) -> Unit = { _, _, _ -> },
+        onUnavailable: () -> Unit = {},
     ) {
-        val treeUri = runCatching { Uri.parse(folder.id) }.getOrNull() ?: return
-        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return
+        val treeUri = runCatching { Uri.parse(folder.id) }.getOrNull() ?: run {
+            onUnavailable()
+            return
+        }
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: run {
+            onUnavailable()
+            return
+        }
         val rootVirtualPath = treeDocumentIdToPath(rootDocId) ?: "/saf/${folder.label}"
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -1028,23 +1117,31 @@ object LocalMediaRepository {
             DocumentsContract.Document.COLUMN_SIZE,
         )
 
-        val stack = ArrayDeque<Triple<String, String, Int>>()
-        stack.addLast(Triple(rootDocId, rootVirtualPath, 0))
+        val stack = ArrayDeque<SafDirNode>()
+        stack.addLast(SafDirNode(docId = rootDocId, dirPath = rootVirtualPath, depth = 0))
 
         while (stack.isNotEmpty()) {
             if (isCancelled()) throw kotlinx.coroutines.CancellationException()
             coroutineContext.ensureActive()
-            val (docId, dirPath, depth) = stack.removeLast()
+            val node = stack.removeLast()
+            val docId = node.docId
+            val dirPath = node.dirPath
+            val depth = node.depth
             if (isPathExcluded(dirPath, excludedFolders)) continue
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
 
-            val subdirs = mutableListOf<Triple<String, String, Int>>()
+            val subdirs = mutableListOf<Triple<String, String, String>>() // (childId, childPath, childName)
+            val artworkSubdirs = mutableListOf<Pair<String, String>>() // (childId, childPath)
             val audioDocs = mutableListOf<DiscoveredAudioFile>()
             val coverDocs = mutableListOf<Pair<String, LocalArtwork.SidecarCover>>()
             var hasNomedia = false
 
+            var queryFailed = false
             try {
-                context.contentResolver.query(childrenUri, projection, null, null, null, cancelSignal)?.use { c ->
+                val cursor = context.contentResolver.query(childrenUri, projection, null, null, null, cancelSignal)
+                if (cursor == null) {
+                    queryFailed = true
+                } else cursor.use { c ->
                     val idCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                     val nameCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -1066,12 +1163,15 @@ object LocalMediaRepository {
                         if (childId.isNullOrBlank() || name.isNullOrBlank() || name.startsWith(".")) continue
                         val childPath = "$dirPath/$name"
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (LocalArtworkDecoration.isArtworkSubfolderName(name)) {
+                                artworkSubdirs.add(childId to childPath)
+                            }
                             if (!folder.includeSubfolders || depth >= 16) continue
                             if (name.lowercase(Locale.ROOT) in skippedSystemDirs) continue
                             val lowerPath = "${childPath.lowercase(Locale.ROOT)}/"
                             if (videoPathSegments.any(lowerPath::contains)) continue
                             if (filterNonMusic && nonMusicPathSegments.any(lowerPath::contains)) continue
-                            subdirs.add(Triple(childId, childPath, depth + 1))
+                            subdirs.add(Triple(childId, childPath, name))
                         } else if (LocalArtwork.isCoverFileName(name)) {
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
                             coverDocs.add(
@@ -1132,31 +1232,115 @@ object LocalMediaRepository {
             } catch (oce: android.os.OperationCanceledException) {
                 throw kotlinx.coroutines.CancellationException(oce.message)
             } catch (_: Exception) {
+                queryFailed = true
             }
 
+            if (queryFailed && depth == 0) {
+                onUnavailable()
+                continue
+            }
             if (hasNomedia) continue
-            val sortedCovers = coverDocs
+            if (coverDocs.isEmpty() && artworkSubdirs.isNotEmpty()) {
+                for ((artDocId, artPath) in artworkSubdirs.sortedBy { it.second.lowercase(Locale.ROOT) }) {
+                    if (isCancelled()) throw kotlinx.coroutines.CancellationException()
+                    coroutineContext.ensureActive()
+                    if (isPathExcluded(artPath, excludedFolders)) continue
+                    val artChildrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, artDocId)
+                    val subCoverDocs = mutableListOf<Pair<String, LocalArtwork.SidecarCover>>()
+                    var artHasNomedia = false
+                    try {
+                        context.contentResolver.query(artChildrenUri, projection, null, null, null, cancelSignal)?.use { ac ->
+                            val idCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                            val nameCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                            val mimeCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                            val modCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                            val sizeCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                            while (ac.moveToNext()) {
+                                if (isCancelled()) throw kotlinx.coroutines.CancellationException()
+                                val artFileId = if (idCol >= 0) ac.getString(idCol) else null
+                                val artFileName = if (nameCol >= 0) ac.getString(nameCol) else null
+                                val artMime = if (mimeCol >= 0) ac.getString(mimeCol) else null
+                                val artMod = if (modCol >= 0) ac.getLong(modCol) else 0L
+                                val artSize = if (sizeCol >= 0) ac.getLong(sizeCol) else 0L
+                                if (respectNomedia && artFileName != null &&
+                                    artFileName.equals(".nomedia", ignoreCase = true) &&
+                                    artMime != DocumentsContract.Document.MIME_TYPE_DIR
+                                ) {
+                                    artHasNomedia = true
+                                    break
+                                }
+                                if (artFileId.isNullOrBlank() || artFileName.isNullOrBlank() ||
+                                    artFileName.startsWith(".") || artMime == DocumentsContract.Document.MIME_TYPE_DIR
+                                ) {
+                                    continue
+                                }
+                                if (LocalArtwork.isCoverFileName(artFileName)) {
+                                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, artFileId).toString()
+                                    subCoverDocs.add(
+                                        artFileName to LocalArtwork.SidecarCover(
+                                            source = docUri,
+                                            signature = "$artFileName:$artMod:$artSize",
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (oce: android.os.OperationCanceledException) {
+                        throw kotlinx.coroutines.CancellationException(oce.message)
+                    } catch (_: Exception) {
+                        // Best-effort artwork subfolder probe
+                    }
+                    if (!artHasNomedia) {
+                        coverDocs.addAll(subCoverDocs)
+                    }
+                }
+            }
+            val ownCovers = coverDocs
                 .sortedWith(
                     compareBy<Pair<String, LocalArtwork.SidecarCover>> { LocalArtwork.coverSortOrder(it.first) }
                         .thenByDescending { it.second.signature.substringAfterLast(':').toLongOrNull() ?: 0L }
                         .thenBy { it.first.lowercase(Locale.ROOT) },
                 )
                 .map { it.second }
+            val dirName = dirPath.trimEnd('/').substringAfterLast('/')
+            val sortedCovers = when {
+                ownCovers.isNotEmpty() -> ownCovers
+                LocalArtworkDecoration.isDiscSubfolderName(dirName) -> node.inheritedCovers
+                else -> emptyList()
+            }
+            if (sortedCovers.isNotEmpty()) {
+                onDirectoryCovers(dirPath, dirPath, sortedCovers)
+            }
 
             for (doc in audioDocs) {
                 if (isCancelled()) throw kotlinx.coroutines.CancellationException()
                 coroutineContext.ensureActive()
                 onFile(doc.copy(sidecarCovers = sortedCovers))
             }
-            for (sub in subdirs) {
-                stack.addLast(sub)
+            val canPassToDiscChild = sortedCovers.isNotEmpty() && !LocalArtworkDecoration.isStorageRootPath(dirPath)
+            for ((childId, childPath, childName) in subdirs) {
+                val childInherited = if (canPassToDiscChild && LocalArtworkDecoration.isDiscSubfolderName(childName)) {
+                    sortedCovers
+                } else {
+                    emptyList()
+                }
+                stack.addLast(
+                    SafDirNode(
+                        docId = childId,
+                        dirPath = childPath,
+                        depth = depth + 1,
+                        inheritedCovers = childInherited,
+                    ),
+                )
             }
         }
     }
 
     internal suspend fun scanLocalMusic(context: Context): List<Song> = withContext(Dispatchers.IO) {
         if (!hasStoragePermission(context)) {
-            return@withContext extraLocalMusic?.invoke(context, emptyList()) ?: emptyList()
+            return@withContext emptyList()
         }
         val filterNonMusic = AppSettings.filterNonMusicAudio.value
         val minDurationMs = if (filterNonMusic) AppSettings.localMusicMinDurationSec.value * 1_000L else 0L
@@ -1173,7 +1357,7 @@ object LocalMediaRepository {
             videoIdByUri = videoIdByUri,
             onSong = songs::add,
         )
-        extraLocalMusic?.invoke(context, songs) ?: songs
+        songs
     }
 
     private fun canonicalKey(path: String): String =
@@ -1247,8 +1431,8 @@ object LocalMediaRepository {
                 albumName = cursor.getString(album).cleanTag(),
                 localUri = contentUri,
                 localPath = cursor.getString(data),
-                localDateAddedSeconds = cursor.getLong(dateAdded),
-                localDateModifiedSeconds = cursor.getLong(dateModified),
+                localDateAddedSeconds = cursor.getLong(dateAdded).takeIf { it > 0L },
+                localDateModifiedSeconds = cursor.getLong(dateModified).takeIf { it > 0L },
                 localFileSizeBytes = size.takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getLong(it).takeIf { b -> b > 0L } },
                 trackNumber = trackNumber,
                 localAlbumArtist = albumArtist.takeIf { it >= 0 }?.let { cursor.getString(it).cleanTag() },
@@ -1340,13 +1524,45 @@ object LocalMediaRepository {
      * the sending app gave it.
      */
     suspend fun songFromUri(context: Context, uri: Uri): Song = withContext(Dispatchers.IO) {
-        mediaStoreRow(context, uri)?.let { return@withContext LocalArtwork.decorateSingle(it) }
+        mediaStoreRow(context, uri)?.let { row ->
+            val enriched = enrichMediaStoreSpecs(row, row.localFileSizeBytes ?: 0L, context)
+            com.music.bitchord.playback.audio.ReplayGainStore.register(enriched)
+            return@withContext LocalArtwork.decorateSingle(enriched)
+        }
         val name = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Audio"
         LocalArtwork.decorateSingle(buildSongFromUri(context, uri.toString(), name))
+    }
+
+    internal fun readFastTagsFromUri(context: Context, uriStr: String, ext: String): FastAudioTagReader.FastTags? {
+        if (ext.isBlank()) return null
+        val parsedUri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return null
+        return runCatching {
+            context.contentResolver.openFileDescriptor(parsedUri, "r")?.use { pfd ->
+                FastAudioTagReader.readFileDescriptor(pfd.fileDescriptor, ext)
+            }
+        }.getOrNull() ?: runCatching {
+            context.contentResolver.openInputStream(parsedUri)?.use { stream ->
+                FastAudioTagReader.readStream(stream, ext)
+            }
+        }.getOrNull()
+    }
+
+    private fun resolveLocalExtension(song: Song, context: Context?): String {
+        AudioFileFormats.extensionOf(song.localPath).takeIf { it.isNotBlank() }?.let { return it }
+        AudioFileFormats.extensionOf(song.localUri?.substringBefore('?')).takeIf { it.isNotBlank() }?.let { return it }
+        val uriStr = song.localUri ?: return ""
+        if (context == null || !uriStr.startsWith("content://")) return ""
+        val parsed = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return ""
+        val displayName = runCatching {
+            context.contentResolver.query(parsed, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return AudioFileFormats.extensionOf(displayName)
     }
 
     /** The MediaStore row behind [uri], when there is one this app may read. */
@@ -1443,8 +1659,12 @@ object LocalMediaRepository {
     }
 
     private fun folderComparablePath(folder: LocalScanFolder): String? =
-        if (folder.isTreeUri) selectedFolder(folder.id)?.absolutePath
-        else folder.id.normalizedPath()
+        if (folder.isTreeUri) {
+            selectedFolder(folder.id)?.absolutePath
+                ?: folder.label.trim().takeIf { it.isNotEmpty() }?.let { "/saf/$it".normalizedPath() }
+        } else {
+            folder.id.normalizedPath()
+        }
 
     private fun isInFolder(path: String?, folder: SelectedFolder?, includeSubfolders: Boolean): Boolean {
         if (folder == null) return false
@@ -1531,14 +1751,7 @@ object LocalMediaRepository {
         }
     }
 
-    private fun isAudioFileName(name: String): Boolean {
-        val lower = name.lowercase(Locale.ROOT)
-        return lower.endsWith(".mp3") || lower.endsWith(".m4a") ||
-            lower.endsWith(".flac") || lower.endsWith(".wav") ||
-            lower.endsWith(".ogg") || lower.endsWith(".opus") ||
-            lower.endsWith(".aac") || lower.endsWith(".webm") ||
-            lower.endsWith(".3gp")
-    }
+    private fun isAudioFileName(name: String): Boolean = AudioFileFormats.isAudioFileName(name)
 
     /**
      * A song built from a file in the downloads folder the app has no record of
@@ -1553,61 +1766,44 @@ object LocalMediaRepository {
         fileName: String,
         scanned: ScannedTags? = null,
     ): Song {
-        var title = fileName.substringBeforeLast(".")
-        var artist = "Unknown Artist"
-        var albumName: String? = null
-        var durationText: String? = null
-        var trackNumber: Int? = null
-        var albumArtist: String? = null
-        var discNumber: Int? = null
-        var genre: String? = null
-        var year: Int? = null
-        var embeddedArt: String? = null
-
-        runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, Uri.parse(uriStr))
-                val metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                val metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                val metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                val metaDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                val metaTrack = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
-
-                if (!metaTitle.isNullOrBlank()) title = metaTitle
-                if (!metaArtist.isNullOrBlank()) artist = metaArtist
-                albumName = metaAlbum.cleanTag()
-                if (metaDur != null && metaDur > 0) durationText = formatDuration(metaDur)
-                trackNumber = trackNumberFromTag(metaTrack)
-                albumArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST).cleanTag()
-                discNumber = trackNumberFromTag(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER))
-                genre = FastAudioTagReader.cleanId3Genre(
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE).cleanTag(),
-                )
-                year = FastAudioTagReader.parseYear(
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
-                        ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE),
-                )
-                if (scanned?.artworkUrl == null) {
-                    embeddedArt = cachedEmbeddedArt(
-                        java.io.File(context.cacheDir, EMBEDDED_ART_DIR),
-                        uriStr,
-                        retriever.embeddedPicture,
-                    )
-                }
-            } finally {
-                retriever.release()
-            }
+        val retrieved = LocalAudioMetadata.extractFromRetriever(
+            context = context,
+            uriString = uriStr,
+            extractEmbeddedPicture = scanned?.artworkUrl == null,
+        )
+        val title = retrieved.title ?: fileName.substringBeforeLast(".")
+        val artist = retrieved.artist ?: "Unknown Artist"
+        val albumName = retrieved.album
+        val durationText = retrieved.durationMs?.let(::formatDuration)
+        val trackNumber = retrieved.trackNumber
+        val albumArtist = retrieved.albumArtist
+        val discNumber = retrieved.discNumber
+        val embeddedArt = if (scanned?.artworkUrl == null) {
+            cachedEmbeddedArt(
+                java.io.File(context.cacheDir, EMBEDDED_ART_DIR),
+                uriStr,
+                retrieved.embeddedPicture,
+            )
+        } else {
+            null
         }
 
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val fastTags = if (ext.isNotEmpty()) {
             runCatching {
+                context.contentResolver.openFileDescriptor(Uri.parse(uriStr), "r")?.use { pfd ->
+                    FastAudioTagReader.readFileDescriptor(pfd.fileDescriptor, ext)
+                }
+            }.getOrNull() ?: runCatching {
                 context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { stream ->
                     FastAudioTagReader.readStream(stream, ext)
                 }
             }.getOrNull()
         } else null
+        val sr = fastTags?.sampleRateHz ?: retrieved.sampleRateHz
+        val bps = fastTags?.bitsPerSample ?: retrieved.bitsPerSample
+        val formatLabel = AudioFileFormats.displayFormat(ext, fastTags?.codec)
+        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps, fastTags?.codec, fastTags?.isLossless)
 
         val result = Song(
             videoId = uriStr,
@@ -1619,11 +1815,20 @@ object LocalMediaRepository {
             localUri = uriStr,
             localDateAddedSeconds = scanned?.dateAddedSeconds,
             localDateModifiedSeconds = scanned?.dateModifiedSeconds,
-            trackNumber = trackNumber,
-            localAlbumArtist = albumArtist,
-            localDiscNumber = discNumber,
-            localGenre = genre ?: fastTags?.genre,
-            localYear = year ?: fastTags?.year,
+            trackNumber = fastTags?.trackNumber?.takeIf { it > 0 } ?: trackNumber,
+            sourceHiRes = hiRes,
+            localAlbumArtist = fastTags?.albumArtist.cleanTag() ?: albumArtist,
+            localTitleSort = fastTags?.titleSort.cleanTag(),
+            localArtistSort = fastTags?.artistSort.cleanTag(),
+            localAlbumSort = fastTags?.albumSort.cleanTag(),
+            localAlbumArtistSort = fastTags?.albumArtistSort.cleanTag(),
+            localDiscNumber = fastTags?.discNumber?.takeIf { it > 0 } ?: discNumber,
+            localGenre = retrieved.genre ?: fastTags?.genre,
+            localYear = retrieved.year ?: fastTags?.year,
+            localSampleRateHz = sr,
+            localBitsPerSample = bps,
+            localChannels = fastTags?.channels,
+            localFormat = formatLabel,
             localReplayGainTrackDb = fastTags?.replayGainTrackDb,
             localReplayGainAlbumDb = fastTags?.replayGainAlbumDb,
             localReplayGainTrackPeak = fastTags?.replayGainTrackPeak,
@@ -1633,17 +1838,10 @@ object LocalMediaRepository {
         return result
     }
 
-    internal fun cachedEmbeddedArt(dir: java.io.File, key: String, picture: ByteArray?): String? {
-        if (picture == null || picture.isEmpty()) return null
-        return runCatching {
-            dir.mkdirs()
-            val file = java.io.File(dir, "${key.hashCode().toUInt()}-${picture.size}.img")
-            if (!file.exists()) file.writeBytes(picture)
-            "file://${file.absolutePath}"
-        }.getOrNull()
-    }
+    internal fun cachedEmbeddedArt(dir: java.io.File, key: String, picture: ByteArray?): String? =
+        EmbeddedArtDiskCache.putOrGet(dir, key, picture)
 
-    private const val EMBEDDED_ART_DIR = "embedded_art"
+    private const val EMBEDDED_ART_DIR = EmbeddedArtDiskCache.DIR_NAME
 
     /**
      * MediaStore packs the disc into the same int (`disc * 1000 + track`), so

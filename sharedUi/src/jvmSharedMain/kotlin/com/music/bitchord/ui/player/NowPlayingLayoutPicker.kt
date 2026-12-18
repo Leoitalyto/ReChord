@@ -63,6 +63,7 @@ fun nowPlayingLayoutLabel(layout: NowPlayingLayout): String = when (layout) {
         when (layout) {
             NowPlayingLayout.DEFAULT -> Res.string.layout_default
             NowPlayingLayout.VINYL -> Res.string.layout_vinyl
+            NowPlayingLayout.TAPE_DECK -> Res.string.layout_tape_deck
             else -> Res.string.layout_poster
         },
     )
@@ -135,7 +136,7 @@ fun NowPlayingLayoutPicker(
             Column(
                 Modifier.fillMaxWidth().height(paneHeight).padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                     val cardHeight = minOf(maxHeight, (maxWidth * 0.76f) / LANDSCAPE_PREVIEW_RATIO).coerceAtLeast(120.dp)
@@ -173,6 +174,13 @@ fun NowPlayingLayoutPicker(
                     layoutTabs(Modifier.weight(1f))
                     actionButtons(Modifier)
                 }
+                Text(
+                    text = stringResource(Res.string.now_playing_layout_settings_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                )
             }
         } else if (useWideLandscape) {
             // Settings landscape picker (with per-layout options): balanced 2-pane layout.
@@ -277,7 +285,19 @@ fun NowPlayingLayoutPicker(
                     }
                 }
                 layoutTabs(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp))
-                options?.invoke(layouts[pages.currentPage])
+                if (options == null) {
+                    Text(
+                        text = stringResource(Res.string.now_playing_layout_settings_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                    )
+                } else {
+                    options.invoke(layouts[pages.currentPage])
+                }
                 actionButtons(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 16.dp))
             }
         }
@@ -346,8 +366,8 @@ private fun LayoutPreview(
                         statusScrimAlpha = 0f, pane = PlayerPane.Main, lyricsPane = {}, queuePane = {},
                         lyrics = {
                             Text(
-                                line, color = palette, maxLines = if (layout == NowPlayingLayout.VINYL) 1 else 3,
-                                style = if (layout == NowPlayingLayout.VINYL) MaterialTheme.typography.titleMedium
+                                line, color = palette, maxLines = if (layout == NowPlayingLayout.VINYL || layout == NowPlayingLayout.TAPE_DECK) 1 else 3,
+                                style = if (layout == NowPlayingLayout.VINYL || layout == NowPlayingLayout.TAPE_DECK) MaterialTheme.typography.titleMedium
                                 else MaterialTheme.typography.headlineLarge,
                             )
                         },

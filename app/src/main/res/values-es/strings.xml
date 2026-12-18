@@ -1509,6 +1509,8 @@
     <string name="poster_visualizer_subtitle">Show live audio bars along the curved Poster edge</string>
     <string name="poster_interactive_lyrics">Letras interactivas</string>
     <string name="poster_interactive_lyrics_subtitle">Mostrar letras animadas expresivas en la pantalla Poster</string>
+    <string name="poster_animated_artwork">Portada animada</string>
+    <string name="poster_animated_artwork_subtitle">Reproducir portadas animadas y Spotify Canvas dentro de la portada Poster</string>
     <string name="find_a_playlist">Buscar una lista</string>
     <string name="no_playlists_match">Ninguna lista coincide con «%1$s»</string>
     <string name="hide_lyrics_preview">Ocultar letra</string>
@@ -1607,6 +1609,10 @@
     <string name="spatial_audio_on_subtitle">El audio espacial está ACTIVADO</string>
     <string name="auto_romanize_lyrics">Romanizar letras automáticamente</string>
     <string name="auto_romanize_lyrics_subtitle">Mostrar automáticamente la pronunciación romanizada para letras no latinas</string>
+    <string name="auto_translate_lyrics">Traducir letras automáticamente</string>
+    <string name="auto_translate_lyrics_subtitle">Traducir automáticamente las letras en otro idioma al cargarlas</string>
+    <string name="swap_translated_lyrics">Intercambiar letras traducidas</string>
+    <string name="swap_translated_lyrics_subtitle">Mostrar las letras traducidas o romanizadas como texto principal y el original debajo</string>
     <string name="local_setup_title">Escanear tu música local</string>
     <string name="local_setup_subtitle">Elige si quieres escanear todas las carpetas de audio o seleccionar carpetas específicas.</string>
     <string name="local_search_all_folders">Buscar en todas las carpetas</string>
@@ -1703,6 +1709,13 @@
     <string name="sort_duration">Duración</string>
     <string name="sort_sample_rate_label">Frecuencia de muestreo</string>
     <string name="sort_track_count">Número de pistas</string>
+    <string name="sort_folder_path">Ruta de carpeta</string>
+    <string name="sort_file_size">Tamaño de archivo</string>
+    <string name="local_ignore_articles_title">Ignorar artículos iniciales</string>
+    <string name="local_ignore_articles_subtitle">Cómo se tratan \"The\", \"A\" y \"An\" al ordenar música local</string>
+    <string name="local_ignore_articles_off">No</string>
+    <string name="local_ignore_articles_the">The</string>
+    <string name="local_ignore_articles_all">The, A, An</string>
     <string name="local_disc_header">Disco %1$d</string>
     <string name="local_open_folder">Abrir carpeta</string>
     <string name="export_playlist">Exportar lista (.m3u8)</string>
@@ -1723,7 +1736,11 @@
     <string name="local_edit_tags_title">Edit tags</string>
     <string name="local_edit_tags_app_only_badge">App-only edit (file is not modified)</string>
     <string name="local_edit_tags_saved">Tags saved</string>
-    <string name="local_edit_tags_failed">Could not save tags</string>
+    <string name="local_edit_tags_failed">Could not update the audio file</string>
+    <string name="local_edit_tags_saved_app_only">Saved in ReChord only (file not modified)</string>
+    <string name="local_edit_tags_permission_denied">Permission needed to update this file on storage</string>
+    <string name="local_edit_tags_save_app_only_action">Save in ReChord only</string>
+    <string name="local_edit_tags_grant_all_files_action">Open Settings</string>
     <string name="local_edit_tags_field_title">Title</string>
     <string name="local_edit_tags_field_artist">Artist</string>
     <string name="local_edit_tags_field_album">Album</string>
@@ -1944,4 +1961,10 @@
     <string name="drive_over_cellular">Sincronizar con datos móviles</string>
     <string name="drive_over_cellular_subtitle">Si está desactivado, las sincronizaciones automáticas esperan al Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Quitar de la cola</string>
+    <string name="tape_deck_appearance">Apariencia del magnetófono</string>
+    <string name="tape_deck_whole_reels">Bobinas completas en horizontal</string>
+    <string name="tape_deck_whole_reels_subtitle">En horizontal, muestra las dos bobinas completas en lugar de recortadas por los bordes de la pantalla</string>
+    <string name="tape_deck_reels_level">Alinear las bobinas</string>
+    <string name="tape_deck_reels_level_subtitle">Coloca las bobinas completas a la misma altura en lugar de escalonadas</string>
 </resources>
