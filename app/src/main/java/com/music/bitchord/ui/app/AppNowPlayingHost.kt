@@ -791,7 +791,7 @@ internal fun PlayerWindowEffects(
         }
         if (nowPlayingLayout != previousLayout) {
             previousLayout = nowPlayingLayout
-            if (nowPlayingLayout != NowPlayingLayout.DEFAULT) {
+            if (!nowPlayingLayout.showsMusicVideo()) {
                 fullVideoMode.value = false
                 MusicVideoEngine.clearCompanion()
             }
@@ -823,6 +823,10 @@ internal fun PlayerWindowEffects(
     NotificationPermissionEffect()
 }
 
+/** The layouts that show a music video: the standard one and the Televisore, inside its screen. */
+internal fun NowPlayingLayout.showsMusicVideo(): Boolean =
+    this == NowPlayingLayout.DEFAULT || this == NowPlayingLayout.TELEVISORE
+
 internal fun playbackVersionAction(song: Song, hasCompanion: Boolean): VersionDisplayAction =
     VersionDisplayAction.forPlayback(
         isVideo = song.isVideo,
@@ -845,7 +849,8 @@ internal fun effectiveNowPlayingLayout(
     val directVideo = song.isVideo &&
         (!preferMusicOnly || party.inParty || song.videoId in kept) &&
         song.videoId !in noPicture
-    return if (companionVideoId != null || fullVideoMode || directVideo) {
+    // A video needs a layout with a screen: the Televisore keeps its own.
+    return if (!savedLayout.showsMusicVideo() && (companionVideoId != null || fullVideoMode || directVideo)) {
         NowPlayingLayout.DEFAULT
     } else {
         savedLayout

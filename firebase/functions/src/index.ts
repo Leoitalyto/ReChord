@@ -1,5 +1,5 @@
 /**
- * Server side of the paid layouts (Giradischi, Auralis): install / sign-in
+ * Server side of the paid layouts (Giradischi, Auralis, Televisore): install / sign-in
  * register, one PayPal one-time payment per layout, exempt list and CSV export.
  *
  * The app never writes to Firestore itself (see firestore.rules); every

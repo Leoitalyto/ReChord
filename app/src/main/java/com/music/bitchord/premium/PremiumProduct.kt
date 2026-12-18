@@ -9,6 +9,7 @@ import com.music.bitchord.data.settings.NowPlayingLayout
 enum class PremiumProduct(val id: String, val title: String) {
     GIRADISCHI("giradischi", "Giradischi"),
     AURALIS("auralis", "Auralis"),
+    TELEVISORE("televisore", "Televisore"),
     ;
 
     companion object {
@@ -18,6 +19,7 @@ enum class PremiumProduct(val id: String, val title: String) {
         fun forLayout(layout: NowPlayingLayout): PremiumProduct? = when (layout) {
             NowPlayingLayout.GIRADISCHI -> GIRADISCHI
             NowPlayingLayout.AURALIS -> AURALIS
+            NowPlayingLayout.TELEVISORE -> TELEVISORE
             else -> null
         }
     }

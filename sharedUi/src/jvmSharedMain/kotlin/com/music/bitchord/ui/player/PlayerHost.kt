@@ -16,6 +16,8 @@ import com.music.bitchord.data.settings.NowPlayingLayout
 import com.music.bitchord.data.settings.LyricsStyle
 import com.music.bitchord.data.settings.GiradischiPrefs
 import com.music.bitchord.data.settings.AuralisPrefs
+import com.music.bitchord.data.settings.TelevisorePrefs
+import com.music.bitchord.data.settings.TelevisoreVideos
 import com.music.bitchord.data.settings.VinylAppearance
 import com.music.bitchord.data.settings.TapeDeckAppearance
 import com.music.bitchord.data.settings.PlayerTheme
@@ -101,6 +103,31 @@ interface PlayerHost {
 
     /** Holds the picture at [height] from now on, or lets it choose with null. Remembered. */
     fun setMusicVideoQuality(height: Int?) = Unit
+
+    /**
+     * Opens the phone's video gallery; [onPicked] gets the chosen video's URI,
+     * kept readable across restarts where the system allows. Null where this
+     * platform has no gallery: the Televisore then offers no own videos.
+     */
+    @Composable
+    fun rememberPersonalVideoPicker(onPicked: (String) -> Unit): (() -> Unit)? = null
+
+    /**
+     * One of the listener's own videos, muted and looping, cropped to fill these
+     * bounds. Starts over whenever [restartKey] changes and runs only while
+     * [playing]. Draws nothing until its first frame, reported through
+     * [onRenderedChanged]; [onError] when the file can't be read any more.
+     * It never opens an audio output, so the music is untouched.
+     */
+    @Composable
+    fun PersonalVideo(
+        uri: String,
+        playing: Boolean,
+        restartKey: Any?,
+        onRenderedChanged: (Boolean) -> Unit,
+        onError: () -> Unit,
+        modifier: Modifier,
+    ) = Unit
 
     /** Tells the host whether a player visualizer is actively on screen. */
     fun setVisualizerActive(active: Boolean) = Unit
@@ -314,6 +341,9 @@ interface PlayerSettingsSource {
     val vinylAppearance: StateFlow<VinylAppearance> get() = DefaultVinylAppearance
     val giradischiPrefs: StateFlow<GiradischiPrefs> get() = DefaultGiradischiPrefs
     val auralisPrefs: StateFlow<AuralisPrefs> get() = DefaultAuralisPrefs
+    val televisorePrefs: StateFlow<TelevisorePrefs> get() = DefaultTelevisorePrefs
+    val televisoreVideos: StateFlow<TelevisoreVideos> get() = DefaultTelevisoreVideos
+    fun setTelevisoreVideos(value: TelevisoreVideos) = Unit
     val posterVisualizer: StateFlow<Boolean> get() = DefaultPosterVisualizer
     val posterInteractiveLyrics: StateFlow<Boolean> get() = DefaultTrue
     val posterAnimatedArtwork: StateFlow<Boolean> get() = DefaultTrue
@@ -390,6 +420,8 @@ private val DefaultLyricsStyle = MutableStateFlow(LyricsStyle.DEFAULT)
 private val DefaultVinylAppearance = MutableStateFlow(VinylAppearance())
 private val DefaultGiradischiPrefs = MutableStateFlow(GiradischiPrefs())
 private val DefaultAuralisPrefs = MutableStateFlow(AuralisPrefs())
+private val DefaultTelevisorePrefs = MutableStateFlow(TelevisorePrefs())
+private val DefaultTelevisoreVideos = MutableStateFlow(TelevisoreVideos())
 private val DefaultPosterVisualizer = MutableStateFlow(false)
 private val DefaultVinylLandscapeFullDisc = MutableStateFlow(false)
 private val DefaultTapeDeckAppearance = MutableStateFlow(TapeDeckAppearance())

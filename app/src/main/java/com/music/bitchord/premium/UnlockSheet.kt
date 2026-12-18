@@ -74,12 +74,15 @@ fun PremiumUnlockHost() {
 private fun PremiumProduct.headline(unlocked: Boolean): String = when (this) {
     PremiumProduct.GIRADISCHI -> if (unlocked) "Giradischi sbloccato" else "Sblocca il Giradischi"
     PremiumProduct.AURALIS -> if (unlocked) "Auralis sbloccato" else "Sblocca Auralis"
+    PremiumProduct.TELEVISORE -> if (unlocked) "Televisore sbloccato" else "Sblocca il Televisore"
 }
 
 private fun PremiumProduct.offer(): String = when (this) {
     PremiumProduct.GIRADISCHI ->
         "Il layout Giradischi e «Copertina su tutto il disco» si sbloccano con un'offerta di 5 €, una volta per sempre."
     PremiumProduct.AURALIS -> "Il layout Auralis si sblocca con un'offerta di 5 €, una volta per sempre."
+    PremiumProduct.TELEVISORE ->
+        "Video musicali e i tuoi video dentro un televisore d'epoca. Si sblocca con un'offerta di 5 €, una volta per sempre."
 }
 
 @Composable
