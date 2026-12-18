@@ -215,6 +215,9 @@ internal fun TelevisoreNowPlaying(
     }
     val ownVideo = if (preview || picker == null) null else videos.forSong(song.videoId)
     val export by PlayerPlatform.host.televisoreExport.collectAsStateWithLifecycle()
+    // The picture the player is showing for this song: a matched music video, or the song's own.
+    val companion by PlayerPlatform.host.musicVideoCompanionId.collectAsStateWithLifecycle()
+    val musicVideoId = if (video == null || preview) null else companion ?: song.videoId.takeIf { song.isVideo }
     val exportLine = export.takeIf { it.songId == song.videoId && !preview }?.let { e ->
         e.progress?.let { "Sto creando il video… ${(it * 100).toInt().coerceIn(0, 100)}%" } ?: e.message
     }
@@ -235,7 +238,8 @@ internal fun TelevisoreNowPlaying(
                 ownVideo = ownVideo,
                 autoExport = prefs.autoExport,
                 exportLine = exportLine,
-                video = video.takeIf { !preview },
+                musicVideo = video != null && !preview,
+                musicVideoId = musicVideoId,
                 nextEnabled = nextEnabled,
                 onNext = onNext,
                 onPlayPause = onPlayPause,
@@ -369,7 +373,8 @@ private fun TelevisoreSet(
     ownVideo: String?,
     autoExport: Boolean,
     exportLine: String?,
-    video: (@Composable () -> Unit)?,
+    musicVideo: Boolean,
+    musicVideoId: String?,
     nextEnabled: Boolean,
     onNext: () -> Unit,
     onPlayPause: () -> Unit,
@@ -393,6 +398,7 @@ private fun TelevisoreSet(
     }
     val snow = remember { televisoreSnow() }
     var ownRendered by remember(ownVideo) { mutableStateOf(false) }
+    var musicRendered by remember(musicVideoId) { mutableStateOf(false) }
     // Automatic export: once the song with the listener's video has played to its end.
     val progressNow by rememberUpdatedState(progress)
     LaunchedEffect(song.swipeIdentity, ownVideo, autoExport, isPlaying) {
@@ -480,9 +486,11 @@ private fun TelevisoreSet(
                 .size(dp(TV_PICTURE.width), dp(TV_PICTURE.height))
                 .clipToBounds()
                 .background(Color.Black)
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                // Only black and white needs its own layer to blend in; otherwise the
+                // video draws straight, untouched.
+                .then(if (blackWhite) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier),
         ) {
-            when (televisoreShows(ownVideo, video != null)) {
+            when (televisoreShows(ownVideo, musicVideo)) {
                 TelevisoreShows.OWN_VIDEO -> ownVideo?.let { uri ->
                     if (!ownRendered) LayoutArtwork(artwork, Modifier.fillMaxSize())
                     PlayerPlatform.host.PersonalVideo(
@@ -497,29 +505,26 @@ private fun TelevisoreSet(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                TelevisoreShows.MUSIC_VIDEO -> video?.invoke()
+                TelevisoreShows.MUSIC_VIDEO -> {
+                    // The music video fills the whole tube, cropped at the edges, with no
+                    // buttons or labels over it.
+                    if (!musicRendered || musicVideoId == null) LayoutArtwork(artwork, Modifier.fillMaxSize())
+                    if (musicVideoId != null) {
+                        PlayerPlatform.host.MusicVideo(
+                            videoId = musicVideoId,
+                            fit = false,
+                            onRenderedChanged = { musicRendered = it },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
                 TelevisoreShows.COVER -> LayoutArtwork(artwork, Modifier.fillMaxSize())
             }
             // The tube itself: lines, darker corners, black and white, the warm-up glow.
             Canvas(Modifier.fillMaxSize()) {
                 if (blackWhite) drawRect(Color.Gray, blendMode = BlendMode.Saturation)
-                if (scanlines) {
-                    val step = 3.dp.toPx().coerceAtLeast(2f)
-                    val line = (step * 0.42f).coerceAtLeast(1f)
-                    var y = 0f
-                    while (y < size.height) {
-                        drawRect(Color.Black.copy(alpha = 0.22f), topLeft = Offset(0f, y), size = Size(size.width, line))
-                        y += step
-                    }
-                }
-                drawRect(
-                    Brush.radialGradient(
-                        0.55f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.55f),
-                        center = center,
-                        radius = size.maxDimension * 0.62f,
-                    ),
-                )
+                // The picture stays clean: lines and shading only in the outer tenth.
+                drawTubeEdge(scanlines)
                 val w = warmUp.value
                 if (w > 0f) drawWarmUp(1f - w, snow)
                 // The end of the song: the classic switch-off, the picture folding into a
@@ -654,6 +659,44 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWarmUp(t: Float
         val y = Random.nextFloat() * h
         val lineH = (1.5f + Random.nextFloat() * 3f).dp.toPx()
         drawRect(Color.White.copy(alpha = 0.45f * strength), topLeft = Offset(0f, y), size = Size(w, lineH))
+    }
+}
+
+/** The outer part of the glass, as a share of the screen's shorter side, where the tube shows. */
+const val TV_EDGE = 0.10f
+
+/**
+ * The tube's edge: darker towards the bezel and, with [scanlines], faint lines —
+ * only in the outer [TV_EDGE] of the screen, so the picture itself stays clear.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTubeEdge(scanlines: Boolean) {
+    val w = size.width
+    val h = size.height
+    val band = minOf(w, h) * TV_EDGE
+    val dark = Color.Black.copy(alpha = 0.5f)
+    drawRect(Brush.verticalGradient(listOf(dark, Color.Transparent), startY = 0f, endY = band), size = Size(w, band))
+    drawRect(
+        Brush.verticalGradient(listOf(Color.Transparent, dark), startY = h - band, endY = h),
+        topLeft = Offset(0f, h - band), size = Size(w, band),
+    )
+    drawRect(Brush.horizontalGradient(listOf(dark, Color.Transparent), startX = 0f, endX = band), size = Size(band, h))
+    drawRect(
+        Brush.horizontalGradient(listOf(Color.Transparent, dark), startX = w - band, endX = w),
+        topLeft = Offset(w - band, 0f), size = Size(band, h),
+    )
+    if (!scanlines) return
+    val step = 3.dp.toPx().coerceAtLeast(2f)
+    val line = (step * 0.4f).coerceAtLeast(1f)
+    val lineColor = Color.Black.copy(alpha = 0.2f)
+    var y = 0f
+    while (y < h) {
+        if (y < band || y > h - band) {
+            drawRect(lineColor, topLeft = Offset(0f, y), size = Size(w, line))
+        } else {
+            drawRect(lineColor, topLeft = Offset(0f, y), size = Size(band, line))
+            drawRect(lineColor, topLeft = Offset(w - band, y), size = Size(band, line))
+        }
+        y += step
     }
 }
 

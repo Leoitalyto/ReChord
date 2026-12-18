@@ -233,6 +233,8 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         return MusicOnlyPlayback.showsPicture(videoId) && videoId !in MusicVideoEngine.noPictureIds.value
     }
 
+    override val musicVideoCompanionId: StateFlow<String?> get() = MusicVideoEngine.companionVideoId
+
     override val musicVideoAspect: StateFlow<Float> get() = MusicVideoEngine.aspect
 
     override val musicVideoQuality: StateFlow<MusicVideoQualityUi> get() = MusicVideoEngine.quality
