@@ -13,6 +13,7 @@ import com.music.bitchord.ui.player.TV_SWITCH
 import com.music.bitchord.ui.player.TV_W
 import com.music.bitchord.ui.player.TelevisoreShows
 import com.music.bitchord.ui.player.onTelevisoreScreen
+import com.music.bitchord.ui.player.televisoreInterference
 import com.music.bitchord.ui.player.televisoreOff
 import com.music.bitchord.ui.player.televisoreShows
 import org.junit.Assert.assertEquals
@@ -56,6 +57,16 @@ class TelevisoreTest {
         val half = televisoreOff(1f - 450f / 200_000f, 200_000L)
         assertTrue("half way: $half", half in 0.45f..0.55f)
         assertEquals("unknown length", 0f, televisoreOff(1f, 0L), 0f)
+    }
+
+    @Test
+    fun theWarmUpInterferenceClearsBeforeItEnds() {
+        assertEquals(1f, televisoreInterference(0f), 0f)
+        assertEquals(1f, televisoreInterference(0.2f), 0f)
+        val mid = televisoreInterference(0.5f)
+        assertTrue("fading: $mid", mid > 0f && mid < 1f)
+        assertEquals(0f, televisoreInterference(0.85f), 0f)
+        assertEquals(0f, televisoreInterference(1f), 0f)
     }
 
     @Test

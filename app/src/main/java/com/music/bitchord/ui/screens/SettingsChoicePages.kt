@@ -998,7 +998,7 @@ private fun TelevisoreSettingsRows() {
     SettingsRow(
         icon = SfIcons.GraphicEq,
         title = "Meno animazioni",
-        subtitle = "Niente bagliore all'accensione, l'altoparlante resta spento",
+        subtitle = "Niente interferenze all'accensione, l'altoparlante resta spento",
         trailing = { IosSwitch(checked = prefs.calm, onCheckedChange = { AppSettings.setTelevisorePrefs(prefs.copy(calm = it)) }) },
         onClick = { AppSettings.setTelevisorePrefs(prefs.copy(calm = !prefs.calm)) },
     )
@@ -1026,7 +1026,7 @@ private fun TelevisoreSettingsRows() {
             "Se il brano ha un video musicale, lo vedi dentro lo schermo. Altrimenti compare la copertina.",
             "Tieni premuto lo schermo per mettere un tuo video del telefono, per questo brano o per tutti i brani. Il tuo video è muto: senti solo la canzone.",
             "Il tuo video parte con la canzone e finisce con lei: se è più corto ricomincia, se è più lungo si ferma a fine brano. Si ferma anche con la pausa.",
-            "A fine brano lo schermo si spegne come nei vecchi televisori, e si riaccende con il brano successivo.",
+            "A fine brano lo schermo si spegne come nei vecchi televisori. Al brano successivo si riaccende con qualche secondo di interferenze, come una TV che si scalda.",
             "Per togliere il tuo video tieni premuto lo schermo e scegli di toglierlo.",
             "Manopola in alto: brano successivo. Manopola in basso: equalizzatore. Interruttore: play e pausa.",
         ).forEach { line ->

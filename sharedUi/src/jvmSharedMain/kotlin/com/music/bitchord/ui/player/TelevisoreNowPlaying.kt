@@ -2,7 +2,7 @@ package com.music.bitchord.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,11 +69,17 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -86,6 +92,7 @@ import com.music.bitchord.sharedui.resources.televisore_manopola_alta
 import com.music.bitchord.sharedui.resources.televisore_manopola_bassa
 import com.music.bitchord.sharedui.resources.televisore_vetro
 import kotlin.math.exp
+import kotlin.random.Random
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
@@ -122,6 +129,22 @@ internal fun televisoreShows(ownVideo: String?, musicVideo: Boolean): Televisore
     ownVideo != null -> TelevisoreShows.OWN_VIDEO
     musicVideo -> TelevisoreShows.MUSIC_VIDEO
     else -> TelevisoreShows.COVER
+}
+
+/** How long the tube's interference lasts when a song starts. */
+internal const val TV_WARM_UP_MS = 2_600
+
+/**
+ * How strong the warm-up interference is at [t], 0 (song start) to 1 (clear):
+ * full for the first moments, then fading, clean for the last fifth.
+ */
+internal fun televisoreInterference(t: Float): Float {
+    val c = t.coerceIn(0f, 1f)
+    return when {
+        c < 0.25f -> 1f
+        c < 0.8f -> 1f - (c - 0.25f) / 0.55f
+        else -> 0f
+    }
 }
 
 /** How long before the song's end the tube switches off. */
@@ -344,13 +367,15 @@ private fun TelevisoreSet(
     val scope = rememberCoroutineScope()
     val topKnob = remember { Animatable(0f) }
     val bottomKnob = remember { Animatable(0f) }
-    // The tube warming up at every new song: a brief glow over the picture.
+    // The tube warming up at every new song: a few seconds of interference
+    // (snow, a rolling band, torn lines) clearing into the picture.
     val warmUp = remember { Animatable(0f) }
     LaunchedEffect(song.swipeIdentity, calm) {
         if (calm || preview) return@LaunchedEffect
         warmUp.snapTo(1f)
-        warmUp.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
+        warmUp.animateTo(0f, tween(TV_WARM_UP_MS, easing = LinearEasing))
     }
+    val snow = remember { televisoreSnow() }
     var ownRendered by remember(ownVideo) { mutableStateOf(false) }
 
     if (live && isPlaying) {
@@ -472,7 +497,7 @@ private fun TelevisoreSet(
                     ),
                 )
                 val w = warmUp.value
-                if (w > 0f) drawRect(Color(0xFFF4F1E6).copy(alpha = 0.35f * w))
+                if (w > 0f) drawWarmUp(1f - w, snow)
                 // The end of the song: the classic switch-off, the picture folding into a
                 // bright line, the line into a dot, the dot fading out.
                 val off = if (preview) 0f else televisoreOff(progress(), durationMs)
@@ -531,6 +556,61 @@ private fun TelevisoreSet(
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onPlayPause),
             )
         }
+    }
+}
+
+private const val SNOW_W = 192
+private const val SNOW_H = 144
+
+/** A tile of grey noise, drawn once; each frame shows a different part of it. */
+private fun televisoreSnow(): ImageBitmap {
+    val image = ImageBitmap(SNOW_W, SNOW_H)
+    val canvas = androidx.compose.ui.graphics.Canvas(image)
+    val random = Random(1970)
+    val levels = 6
+    val points = List(levels) { ArrayList<Offset>() }
+    for (y in 0 until SNOW_H) for (x in 0 until SNOW_W) {
+        points[random.nextInt(levels)].add(Offset(x + 0.5f, y + 0.5f))
+    }
+    val paint = Paint().apply { strokeWidth = 1f }
+    points.forEachIndexed { i, list ->
+        val v = i / (levels - 1f)
+        paint.color = Color(v, v, v, 1f)
+        canvas.drawPoints(PointMode.Points, list, paint)
+    }
+    return image
+}
+
+/**
+ * The warm-up at [t], 0 (song start) to 1 (clear): a white flash, snow over
+ * the picture, a dark band rolling up and a few torn bright lines, all clearing.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWarmUp(t: Float, snow: ImageBitmap) {
+    val strength = televisoreInterference(t)
+    if (t < 0.08f) drawRect(Color(0xFFF4F1E6).copy(alpha = 0.5f * (1f - t / 0.08f)))
+    if (strength <= 0f) return
+    val w = size.width
+    val h = size.height
+    // Show half the tile, from a new place every frame, stretched over the glass.
+    val sx = Random.nextInt(SNOW_W / 2)
+    val sy = Random.nextInt(SNOW_H / 2)
+    drawImage(
+        snow,
+        srcOffset = IntOffset(sx, sy),
+        srcSize = IntSize(SNOW_W / 2, SNOW_H / 2),
+        dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
+        alpha = 0.85f * strength,
+        filterQuality = FilterQuality.None,
+    )
+    // The rolling band: a darker stripe climbing the screen.
+    val bandH = h * 0.22f
+    val bandY = h - ((t * 2.3f) % 1f) * (h + bandH)
+    drawRect(Color.Black.copy(alpha = 0.35f * strength), topLeft = Offset(0f, bandY), size = Size(w, bandH))
+    // A few torn lines.
+    repeat(3) {
+        val y = Random.nextFloat() * h
+        val lineH = (1.5f + Random.nextFloat() * 3f).dp.toPx()
+        drawRect(Color.White.copy(alpha = 0.45f * strength), topLeft = Offset(0f, y), size = Size(w, lineH))
     }
 }
 
