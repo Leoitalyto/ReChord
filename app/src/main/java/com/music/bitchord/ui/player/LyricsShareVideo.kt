@@ -260,7 +260,7 @@ private class SyncedOverlay(
  * lands in the audio cache or in front of the stream resolver.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-private class RoutingSourceFactory(
+internal class RoutingSourceFactory(
     private val plain: MediaSource.Factory,
     private val song: MediaSource.Factory,
 ) : MediaSource.Factory {
@@ -282,7 +282,7 @@ private class RoutingSourceFactory(
 }
 
 /** Marks the song's own items for [RoutingSourceFactory]. */
-private object SongAudio
+internal object SongAudio
 
 /** Where the share video's audio is read from, and which stretches of it. */
 private class ShareAudio(val factory: DataSource.Factory, val uri: Uri, val timeline: ShareTimeline)
@@ -297,7 +297,7 @@ private class ShareAudio(val factory: DataSource.Factory, val uri: Uri, val time
  * device) is matched to its YouTube recording first, the way Automix's analysis
  * is, and has no audio when nothing matches. See [AudioCache.opusShareSource].
  */
-private suspend fun shareOpusFor(song: Song): Pair<DataSource.Factory, Uri>? {
+internal suspend fun shareOpusFor(song: Song): Pair<DataSource.Factory, Uri>? {
     val id = youTubeIdOf(song) ?: return null
     return AudioCache.opusShareSource(id)
 }
@@ -447,12 +447,30 @@ internal fun shareVideoIntent(context: Context, video: File): Intent? = runCatch
 }.getOrNull()
 
 /** Copies [video] into the device's Movies/ReChord, where a gallery will find it. */
-internal suspend fun saveVideoToGallery(context: Context, video: File, label: String): Boolean =
+internal suspend fun saveVideoToGallery(
+    context: Context,
+    video: File,
+    label: String,
+    /** The file name's first part. */
+    prefix: String = "rechord-lyrics",
+    /** Deletes this app's earlier video of the same name first, instead of adding "(1)". */
+    replace: Boolean = false,
+): Boolean =
     withContext(Dispatchers.IO) {
-        val name = "rechord-lyrics-${label.replace(' ', '-').lowercase(Locale.ROOT)}.mp4"
+        val name = "$prefix-${label.replace(' ', '-').lowercase(Locale.ROOT)}.mp4"
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
+                if (replace) {
+                    // Only rows this app wrote are visible to it here, so nothing else can go.
+                    runCatching {
+                        resolver.delete(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            "${MediaStore.Video.Media.DISPLAY_NAME} = ? AND ${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?",
+                            arrayOf(name, "${Environment.DIRECTORY_MOVIES}/ReChord%"),
+                        )
+                    }
+                }
                 // Pending while it is written: the gallery doesn't list a row
                 // until it is cleared, so "Saved" never names a half-copied file.
                 val values = ContentValues().apply {
