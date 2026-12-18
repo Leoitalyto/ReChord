@@ -127,7 +127,7 @@ object TelevisoreVideoExport {
         val folder = File(context.cacheDir, "shared").apply { mkdirs() }
         val out = File(folder, "televisore.mp4")
         val ok = transform(context, song, videoUri, audio, overlay, prefs, out)
-        overlay.release()
+        overlay.recycleBitmaps()
         if (!ok) {
             finish(song, "Non riesco a creare il video")
             return
@@ -322,7 +322,7 @@ internal class TelevisoreOverlay private constructor(
         return moving
     }
 
-    fun release() {
+    fun recycleBitmaps() {
         still.recycle()
         moving.recycle()
         snow.recycle()
