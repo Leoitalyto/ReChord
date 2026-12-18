@@ -76,6 +76,15 @@ android {
         // the updater installs the TV app here, never the phone app. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"ReChordTV-\"")
+        // The phone sources compiled here read these too. Empty Firebase values
+        // keep the Giradischi unlock off on TV, which has no Giradischi skin.
+        for (key in listOf("FIREBASE_PROJECT_ID", "FIREBASE_API_KEY", "GOOGLE_WEB_CLIENT_ID")) {
+            buildConfigField("String", key, "\"\"")
+        }
+        val updateRepo = providers.environmentVariable("GITHUB_REPOSITORY").orNull
+            ?.takeIf { Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+").matches(it) }
+            ?: "Leoitalyto/ReChord"
+        buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         // Set by the Preview CI to the run number so a tester can tell builds
         // apart; empty for every other build. Not part of versionName.
         buildConfigField("String", "BUILD_NUMBER", "\"${providers.gradleProperty("bitchord.buildNumber").orNull.orEmpty().filter { it.isDigit() }}\"")
@@ -315,6 +324,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     // ProcessLifecycleOwner: whether the app is on screen, for the open-app count.
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+    // Needed to compile the phone's Giradischi unlock (com.music.bitchord.premium).
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     // Installs app/src/main/baseline-prof.txt into ART on sideloaded APKs too.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // The scheduled check behind "Keep playlists updated"; see PlaylistSync.
