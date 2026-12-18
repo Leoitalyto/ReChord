@@ -1016,6 +1016,13 @@ private fun TelevisoreSettingsRows() {
         trailing = { IosSwitch(checked = prefs.blackWhite, onCheckedChange = { AppSettings.setTelevisorePrefs(prefs.copy(blackWhite = it)) }) },
         onClick = { AppSettings.setTelevisorePrefs(prefs.copy(blackWhite = !prefs.blackWhite)) },
     )
+    SettingsRow(
+        icon = SfIcons.Appearance,
+        title = "Crea il video in automatico",
+        subtitle = "A fine brano salva in Galleria il tuo video con la canzone",
+        trailing = { IosSwitch(checked = prefs.autoExport, onCheckedChange = { AppSettings.setTelevisorePrefs(prefs.copy(autoExport = it)) }) },
+        onClick = { AppSettings.setTelevisorePrefs(prefs.copy(autoExport = !prefs.autoExport)) },
+    )
     Column(Modifier.fillMaxWidth().padding(horizontal = ROW_INSET, vertical = 12.dp)) {
         Text(
             "Come funziona",
@@ -1028,6 +1035,8 @@ private fun TelevisoreSettingsRows() {
             "Il tuo video parte con la canzone e finisce con lei: se è più corto ricomincia, se è più lungo si ferma a fine brano. Si ferma anche con la pausa.",
             "A fine brano lo schermo si spegne come nei vecchi televisori. Al brano successivo si riaccende con qualche secondo di interferenze, come una TV che si scalda.",
             "Per togliere il tuo video tieni premuto lo schermo e scegli di toglierlo.",
+            "Per mandare il tuo video con la canzone tieni premuto lo schermo e scegli Crea il video con la canzone: viene salvato in Galleria (cartella Movies/ReChord) e puoi inviarlo con WhatsApp o per email.",
+            "Con Crea il video in automatico, a fine brano il video viene salvato da solo in Galleria, uno per brano. Per i brani YouTube serve internet se non li hai già ascoltati.",
             "Manopola in alto: brano successivo. Manopola in basso: equalizzatore. Interruttore: play e pausa.",
         ).forEach { line ->
             Text(

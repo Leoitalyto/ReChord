@@ -46,6 +46,8 @@ data class TelevisorePrefs(
     /** The picture in black and white, as on the first sets. */
     val blackWhite: Boolean = false,
     val hideVolume: Boolean = false,
+    /** At the end of a song with the listener's own video, save that video with the song. */
+    val autoExport: Boolean = false,
 )
 
 /**

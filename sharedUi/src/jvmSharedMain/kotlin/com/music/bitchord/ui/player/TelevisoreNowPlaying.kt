@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +94,7 @@ import com.music.bitchord.sharedui.resources.televisore_manopola_bassa
 import com.music.bitchord.sharedui.resources.televisore_vetro
 import kotlin.math.exp
 import kotlin.random.Random
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
@@ -101,12 +103,12 @@ import org.jetbrains.compose.resources.painterResource
 // (or for every song), else the song's music video, else its cover. The top knob
 // changes channel (next song), the bottom one opens the equaliser, the little switch
 // is play/pause, and the speaker grille glows with the music.
-internal const val TV_W = 932f
-internal const val TV_H = 714f
+const val TV_W = 932f
+const val TV_H = 714f
 internal const val TV_RATIO = TV_W / TV_H
 
 /** The tube's glass: the hole cut in the body picture. The picture goes under it. */
-internal val TV_SCREEN = Rect(82f, 76f, 649f, 520f)
+val TV_SCREEN = Rect(82f, 76f, 649f, 520f)
 
 /** Where the picture is drawn: the glass plus a little under the bezel, so no seam shows. */
 internal val TV_PICTURE = Rect(TV_SCREEN.left - 4f, TV_SCREEN.top - 4f, TV_SCREEN.right + 4f, TV_SCREEN.bottom + 4f)
@@ -132,13 +134,13 @@ internal fun televisoreShows(ownVideo: String?, musicVideo: Boolean): Televisore
 }
 
 /** How long the tube's interference lasts when a song starts. */
-internal const val TV_WARM_UP_MS = 2_600
+const val TV_WARM_UP_MS = 2_600
 
 /**
  * How strong the warm-up interference is at [t], 0 (song start) to 1 (clear):
  * full for the first moments, then fading, clean for the last fifth.
  */
-internal fun televisoreInterference(t: Float): Float {
+fun televisoreInterference(t: Float): Float {
     val c = t.coerceIn(0f, 1f)
     return when {
         c < 0.25f -> 1f
@@ -148,14 +150,14 @@ internal fun televisoreInterference(t: Float): Float {
 }
 
 /** How long before the song's end the tube switches off. */
-internal const val TV_OFF_MS = 900L
+const val TV_OFF_MS = 900L
 
 /**
  * How far the switch-off has gone, 0 (picture on) to 1 (dark), for a song of
  * [durationMs] at [progress]: the last [TV_OFF_MS] of every song. Unknown
  * lengths never switch off.
  */
-internal fun televisoreOff(progress: Float, durationMs: Long): Float {
+fun televisoreOff(progress: Float, durationMs: Long): Float {
     if (durationMs <= TV_OFF_MS * 2) return 0f
     val remaining = (1f - progress.coerceIn(0f, 1f)) * durationMs
     return (1f - remaining / TV_OFF_MS).coerceIn(0f, 1f)
@@ -212,6 +214,10 @@ internal fun TelevisoreNowPlaying(
         PlayerSettings.setTelevisoreVideos(if (forAllSongs) now.copy(allSongs = uri) else now.withSong(songId, uri))
     }
     val ownVideo = if (preview || picker == null) null else videos.forSong(song.videoId)
+    val export by PlayerPlatform.host.televisoreExport.collectAsStateWithLifecycle()
+    val exportLine = export.takeIf { it.songId == song.videoId && !preview }?.let { e ->
+        e.progress?.let { "Sto creando il video… ${(it * 100).toInt().coerceIn(0, 100)}%" } ?: e.message
+    }
     val background = Brush.verticalGradient(listOf(Color(0xFF2B2722), Color(0xFF1E1B18), Color(0xFF141210)))
 
     val machine: @Composable (Modifier) -> Unit = { m ->
@@ -227,6 +233,8 @@ internal fun TelevisoreNowPlaying(
                 blackWhite = prefs.blackWhite,
                 preview = preview,
                 ownVideo = ownVideo,
+                autoExport = prefs.autoExport,
+                exportLine = exportLine,
                 video = video.takeIf { !preview },
                 nextEnabled = nextEnabled,
                 onNext = onNext,
@@ -328,6 +336,12 @@ internal fun TelevisoreNowPlaying(
                     PlayerSettings.setTelevisoreVideos(if (all) now.copy(allSongs = null) else now.withSong(song.videoId, null))
                     choosing = false
                 },
+                onExport = ownVideo?.let { uri ->
+                    {
+                        PlayerPlatform.host.exportTelevisoreVideo(song, uri, durationMs, share = true)
+                        choosing = false
+                    }
+                },
                 onDismiss = { choosing = false },
             )
         }
@@ -353,6 +367,8 @@ private fun TelevisoreSet(
     blackWhite: Boolean,
     preview: Boolean,
     ownVideo: String?,
+    autoExport: Boolean,
+    exportLine: String?,
     video: (@Composable () -> Unit)?,
     nextEnabled: Boolean,
     onNext: () -> Unit,
@@ -377,6 +393,14 @@ private fun TelevisoreSet(
     }
     val snow = remember { televisoreSnow() }
     var ownRendered by remember(ownVideo) { mutableStateOf(false) }
+    // Automatic export: once the song with the listener's video has played to its end.
+    val progressNow by rememberUpdatedState(progress)
+    LaunchedEffect(song.swipeIdentity, ownVideo, autoExport, isPlaying) {
+        val uri = ownVideo ?: return@LaunchedEffect
+        if (!autoExport || !isPlaying || preview || durationMs <= 0L) return@LaunchedEffect
+        snapshotFlow { progressNow() >= 0.97f }.first { it }
+        PlayerPlatform.host.exportTelevisoreVideo(song, uri, durationMs, share = false)
+    }
 
     if (live && isPlaying) {
         DisposableEffect(Unit) {
@@ -502,6 +526,25 @@ private fun TelevisoreSet(
                 // bright line, the line into a dot, the dot fading out.
                 val off = if (preview) 0f else televisoreOff(progress(), durationMs)
                 if (off > 0f) drawSwitchOff(off, calm)
+            }
+        }
+        // What the export is doing, on the glass's top edge.
+        if (exportLine != null) {
+            Box(
+                Modifier
+                    .wrapContentSize(Alignment.TopStart, unbounded = true)
+                    .offset(dp(TV_SCREEN.left), dp(TV_SCREEN.top + 18f))
+                    .size(dp(TV_SCREEN.width), dp(60f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    exportLine,
+                    color = Color.White, fontSize = 12.sp, maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
             }
         }
         // 2. The set itself, with the glass cut out.
@@ -697,6 +740,7 @@ private fun TelevisoreVideoChoice(
     songId: String,
     onPick: (forAllSongs: Boolean) -> Unit,
     onRemove: (forAllSongs: Boolean) -> Unit,
+    onExport: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     AnimatedVisibility(open, enter = fadeIn(tween(160)), exit = fadeOut(tween(160))) {
@@ -724,6 +768,7 @@ private fun TelevisoreVideoChoice(
                     color = Avorio, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                 )
+                if (onExport != null) ChoiceRow("Crea il video con la canzone", onExport)
                 ChoiceRow("Scegli un video per questo brano") { onPick(false) }
                 ChoiceRow("Scegli un video per tutti i brani") { onPick(true) }
                 if (songId in videos.bySong) ChoiceRow("Togli il video di questo brano") { onRemove(false) }

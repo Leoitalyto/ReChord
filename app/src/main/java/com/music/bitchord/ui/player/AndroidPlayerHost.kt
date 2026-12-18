@@ -243,6 +243,11 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     override fun rememberPersonalVideoPicker(onPicked: (String) -> Unit): (() -> Unit)? =
         rememberAndroidPersonalVideoPicker(onPicked)
 
+    override val televisoreExport: StateFlow<TelevisoreExportUi> get() = TelevisoreVideoExport.state
+
+    override fun exportTelevisoreVideo(song: Song, videoUri: String, durationMs: Long, share: Boolean) =
+        TelevisoreVideoExport.export(app, song, videoUri, durationMs, share)
+
     @Composable
     override fun PersonalVideo(
         uri: String,

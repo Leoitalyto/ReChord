@@ -1576,6 +1576,7 @@ object AppSettings {
             scanlines = prefs.getBoolean(KEY_TELEVISORE_SCANLINES, true),
             blackWhite = prefs.getBoolean(KEY_TELEVISORE_BLACK_WHITE, false),
             hideVolume = prefs.getBoolean(KEY_TELEVISORE_HIDE_VOLUME, false),
+            autoExport = prefs.getBoolean(KEY_TELEVISORE_AUTO_EXPORT, false),
         )
         hideTelevisoreVolumeBar.value = televisorePrefs.value.hideVolume
         televisoreVideos.value = TelevisoreVideos(
@@ -2658,6 +2659,7 @@ object AppSettings {
             .putBoolean(KEY_TELEVISORE_SCANLINES, value.scanlines)
             .putBoolean(KEY_TELEVISORE_BLACK_WHITE, value.blackWhite)
             .putBoolean(KEY_TELEVISORE_HIDE_VOLUME, value.hideVolume)
+            .putBoolean(KEY_TELEVISORE_AUTO_EXPORT, value.autoExport)
             .apply()
     }
 
@@ -3736,6 +3738,7 @@ object AppSettings {
     private const val KEY_TELEVISORE_SCANLINES = "televisore_scanlines"
     private const val KEY_TELEVISORE_BLACK_WHITE = "televisore_black_white"
     private const val KEY_TELEVISORE_HIDE_VOLUME = "televisore_hide_volume"
+    private const val KEY_TELEVISORE_AUTO_EXPORT = "televisore_auto_export"
     private const val KEY_TELEVISORE_ALL_VIDEO = "televisore_all_video"
     private const val KEY_TELEVISORE_SONG_VIDEOS = "televisore_song_videos"
     private const val KEY_HIDE_POSTER_VOLUME_BAR = "hide_poster_volume_bar"

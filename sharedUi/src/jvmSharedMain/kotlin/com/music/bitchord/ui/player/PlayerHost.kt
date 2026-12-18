@@ -119,6 +119,17 @@ interface PlayerHost {
      * [onRenderedChanged]; [onError] when the file can't be read any more.
      * It never opens an audio output, so the music is untouched.
      */
+    /** The Televisore's video-with-song export: what it is doing, for the screen to show. */
+    val televisoreExport: StateFlow<TelevisoreExportUi> get() = NoTelevisoreExport
+
+    /**
+     * Makes a video of [song] with the listener's own video ([videoUri]) inside
+     * the television, the song as its sound, and saves it to the gallery
+     * (replacing the one saved before for that song). [share]: then opens the
+     * system share sheet. One export at a time; later ones wait their turn.
+     */
+    fun exportTelevisoreVideo(song: Song, videoUri: String, durationMs: Long, share: Boolean) = Unit
+
     @Composable
     fun PersonalVideo(
         uri: String,
@@ -422,6 +433,17 @@ private val DefaultGiradischiPrefs = MutableStateFlow(GiradischiPrefs())
 private val DefaultAuralisPrefs = MutableStateFlow(AuralisPrefs())
 private val DefaultTelevisorePrefs = MutableStateFlow(TelevisorePrefs())
 private val DefaultTelevisoreVideos = MutableStateFlow(TelevisoreVideos())
+private val NoTelevisoreExport = MutableStateFlow(TelevisoreExportUi())
+
+/** What the Televisore's export is doing, for one song. */
+data class TelevisoreExportUi(
+    /** The song being exported or last exported; null when there is nothing to show. */
+    val songId: String? = null,
+    /** 0..1 while working; null when finished. */
+    val progress: Float? = null,
+    /** A short line to show once finished, or null. */
+    val message: String? = null,
+)
 private val DefaultPosterVisualizer = MutableStateFlow(false)
 private val DefaultVinylLandscapeFullDisc = MutableStateFlow(false)
 private val DefaultTapeDeckAppearance = MutableStateFlow(TapeDeckAppearance())
