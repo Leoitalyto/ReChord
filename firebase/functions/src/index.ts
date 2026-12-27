@@ -20,6 +20,7 @@ import {
   Product,
   addDevice,
   allowedPackage,
+  canStillUnlock,
   captureIdFromEvent,
   checkCapturedOrder,
   csv,
@@ -153,7 +154,7 @@ async function recordPaid(orderId: string, uid: string, product: Product, captur
   await db.runTransaction(async (tx) => {
     const payRef = db.doc(`payments/${orderId}`);
     const existing = await tx.get(payRef);
-    if (existing.exists && existing.get("status") === "COMPLETED") return;
+    if (existing.exists && !canStillUnlock(existing.get("status"))) return;
     const now = FieldValue.serverTimestamp();
     tx.set(payRef, {
       uid,

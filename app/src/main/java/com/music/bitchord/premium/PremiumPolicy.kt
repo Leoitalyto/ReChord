@@ -1,5 +1,7 @@
 package com.music.bitchord.premium
 
+import java.util.UUID
+
 /** What the server says about an account. */
 enum class PremiumStatus { EXEMPT, PAID, LOCKED, DEVICE_LIMIT }
 
@@ -57,6 +59,16 @@ object PremiumPolicy {
         val age = nowMs - checkedAtMs
         return age in 0..OFFLINE_GRACE_MS
     }
+
+    /**
+     * This install's code in the register. Made from [androidId], which stays
+     * the same when the app is reinstalled, so a reinstall does not use up a
+     * second phone slot; random when the phone gives none (or the constant
+     * some old phones shared).
+     */
+    fun newInstallId(androidId: String?): String =
+        if (androidId.isNullOrBlank() || androidId == "9774d56d682e549c") UUID.randomUUID().toString()
+        else UUID.nameUUIDFromBytes("rechord-install:$androidId".toByteArray()).toString()
 
     fun due(lastMs: Long, nowMs: Long, intervalMs: Long): Boolean {
         val age = nowMs - lastMs

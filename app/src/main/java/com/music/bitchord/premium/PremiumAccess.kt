@@ -7,13 +7,13 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.auth.EncryptedPrefs
 import com.music.bitchord.data.DebugLog as Log
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -129,8 +129,11 @@ object PremiumAccess {
         scope.launch { refresh(force = true) }
     }
 
+    @android.annotation.SuppressLint("HardwareIds")
     private fun installId(): String =
-        prefs.getString(KEY_INSTALL_ID, null) ?: UUID.randomUUID().toString().also {
+        prefs.getString(KEY_INSTALL_ID, null) ?: PremiumPolicy.newInstallId(
+            Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID),
+        ).also {
             prefs.edit().putString(KEY_INSTALL_ID, it).apply()
         }
 
@@ -153,7 +156,7 @@ object PremiumAccess {
 
     // ------------------------------------------------------------ session
 
-    private fun secure(): SharedPreferences? = EncryptedPrefs.openSecure(appContext, SECURE_PREFS)
+    private fun secure(): SharedPreferences? = EncryptedPrefs.openSecureOrRecreate(appContext, SECURE_PREFS)
 
     /** A valid Firebase ID token, refreshed when needed; null when signed out. */
     private fun idToken(): String? {
@@ -176,7 +179,7 @@ object PremiumAccess {
             .putBoolean(KEY_ADMIN, admin)
         statuses.forEach { (product, status) -> edit.putString(statusKey(product), status.name.lowercase()) }
         edit.apply()
-        _state.update { it.copy(statuses = statuses, admin = admin) }
+        _state.update { it.copy(email = it.email ?: prefs.getString(KEY_EMAIL, null), statuses = statuses, admin = admin) }
         PremiumGate.setUnlocked(PremiumPolicy.unlockedProducts(statuses))
     }
 
@@ -199,7 +202,12 @@ object PremiumAccess {
     private suspend fun refresh(force: Boolean) = mutex.withLock {
         if (!force && !PremiumPolicy.due(lastRefreshMs, System.currentTimeMillis(), PremiumPolicy.REFRESH_INTERVAL_MS)) return@withLock
         try {
-            val token = idToken() ?: return@withLock
+            val token = idToken() ?: run {
+                // The saved session can't be read here (app data moved from another
+                // phone): offer the sign-in again. The cached unlock keeps its grace period.
+                _state.update { it.copy(email = null, statuses = emptyMap(), admin = false) }
+                return@withLock
+            }
             lastRefreshMs = System.currentTimeMillis()
             capturePendingLocked(token)
             applyServerAnswer(rest.call("getEntitlement", JSONObject().put("installId", installId()), token))

@@ -44,13 +44,32 @@ internal object EncryptedPrefs {
     fun openSecure(context: Context, name: String): SharedPreferences? =
         runCatching { create(context.applicationContext, name) }.getOrNull()
 
+    /**
+     * [openSecure], except that a store whose keyset this device can never
+     * unwrap (restored from another phone) is emptied and recreated, so new
+     * secrets can be saved. Its old contents were unreadable for good.
+     */
+    @Synchronized
+    fun openSecureOrRecreate(context: Context, name: String): SharedPreferences? {
+        val app = context.applicationContext
+        return try {
+            create(app, name)
+        } catch (e: Exception) {
+            if (!hasStaleKeyset(app, name, e)) return null
+            Log.w(TAG, "$name's keyset no longer matches this device's Keystore (${describe(e)}); recreating it")
+            app.deleteSharedPreferences(name)
+            openSecure(app, name)
+        }
+    }
+
+    private fun hasStaleKeyset(context: Context, name: String, e: Throwable): Boolean =
+        isUnverifiable(e) && context.getSharedPreferences(name, Context.MODE_PRIVATE).contains(KEYSET_ENTRY)
+
     private fun resolve(context: Context, name: String, plainName: String): SharedPreferences {
         val encrypted = try {
             create(context, name)
         } catch (e: Throwable) {
-            val staleKeyset = isUnverifiable(e) &&
-                context.getSharedPreferences(name, Context.MODE_PRIVATE).contains(KEYSET_ENTRY)
-            if (!staleKeyset) {
+            if (!hasStaleKeyset(context, name, e)) {
                 Log.w(TAG, "EncryptedSharedPreferences unavailable for $name, falling back: ${describe(e)}")
                 return context.getSharedPreferences(plainName, Context.MODE_PRIVATE)
             }

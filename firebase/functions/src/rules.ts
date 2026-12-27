@@ -156,12 +156,21 @@ export function checkCapturedOrder(order: any, uid: string, product: Product = D
 export function captureIdFromEvent(event: any): string | null {
   const resource = event?.resource;
   if (!resource) return null;
-  if (event.event_type === "PAYMENT.CAPTURE.REVERSED" || event.event_type === "PAYMENT.CAPTURE.COMPLETED") {
-    return typeof resource.id === "string" ? resource.id : null;
-  }
+  // A refund-shaped resource has its own id and links up to its capture.
   const up = (resource.links ?? []).find((l: { rel?: string }) => l?.rel === "up");
   const match = typeof up?.href === "string" ? up.href.match(/\/captures\/([A-Z0-9]+)/) : null;
-  return match ? match[1] : null;
+  if (match) return match[1];
+  // Otherwise the resource is the capture itself, except in a refund event.
+  if (event.event_type === "PAYMENT.CAPTURE.REFUNDED") return null;
+  return typeof resource.id === "string" ? resource.id : null;
+}
+
+/**
+ * Whether a payment may still turn into an unlock. A refunded or reversed one
+ * never does again: PayPal can go on showing its capture as completed.
+ */
+export function canStillUnlock(paymentStatus: unknown): boolean {
+  return paymentStatus !== "COMPLETED" && paymentStatus !== "REFUNDED" && paymentStatus !== "REVERSED";
 }
 
 export function csvCell(value: unknown): string {
