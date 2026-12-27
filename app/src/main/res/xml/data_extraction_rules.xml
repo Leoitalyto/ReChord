@@ -22,6 +22,9 @@
         <exclude domain="sharedpref" path="bitchord_party_secret.xml" />
         <exclude domain="sharedpref" path="bitchord_party_secret_plain.xml" />
         <exclude domain="sharedpref" path="bitchord_listen_together.xml" />
+        <!-- Paid layouts: this phone's id, cached unlock and Keystore-bound session. A new phone signs in again. -->
+        <exclude domain="sharedpref" path="rechord_premium.xml" />
+        <exclude domain="sharedpref" path="rechord_premium_session.xml" />
         <!-- Drive backup: the account grant belongs to this phone (see DriveBackup). -->
         <exclude domain="sharedpref" path="bitchord_drive_backup.xml" />
         <!-- Other devices' listening and what this one last uploaded: Drive sync's, and re-fetched from Drive. -->
@@ -46,6 +49,9 @@
         <exclude domain="sharedpref" path="bitchord_party_secret.xml" />
         <exclude domain="sharedpref" path="bitchord_party_secret_plain.xml" />
         <exclude domain="sharedpref" path="bitchord_listen_together.xml" />
+        <!-- Paid layouts: this phone's id, cached unlock and Keystore-bound session. A new phone signs in again. -->
+        <exclude domain="sharedpref" path="rechord_premium.xml" />
+        <exclude domain="sharedpref" path="rechord_premium_session.xml" />
         <!-- Drive backup: the account grant belongs to this phone (see DriveBackup). -->
         <exclude domain="sharedpref" path="bitchord_drive_backup.xml" />
         <!-- Other devices' listening and what this one last uploaded: Drive sync's, and re-fetched from Drive. -->

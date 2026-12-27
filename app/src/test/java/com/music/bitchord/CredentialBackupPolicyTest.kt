@@ -19,6 +19,8 @@ class CredentialBackupPolicyTest {
         "bitchord_party_secret.xml",
         "bitchord_party_secret_plain.xml",
         "bitchord_drive_backup.xml",
+        "rechord_premium.xml",
+        "rechord_premium_session.xml",
         "listening-peers/",
         "listening-synced/",
     )
@@ -32,7 +34,11 @@ class CredentialBackupPolicyTest {
     @Test
     fun `legacy and current extraction rules exclude addon credentials`() {
         val extraction = rules("data_extraction_rules.xml")
-        excluded.forEach { name -> assertTrue("$name missing from data_extraction_rules", extraction.contains(name)) }
+        // Once for cloud backup, once for device transfer.
+        val sections = extraction.split("<device-transfer>")
+        excluded.forEach { name ->
+            assertTrue("$name missing from data_extraction_rules", sections.size == 2 && sections.all { it.contains(name) })
+        }
     }
 
     @Test

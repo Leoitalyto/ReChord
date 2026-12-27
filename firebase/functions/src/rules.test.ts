@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  addDevice, allowedPackage, captureIdFromEvent, checkCapturedOrder, csvCell, customIdFor, decideAccess, entitlementStatusFor,
+  addDevice, allowedPackage, canStillUnlock, captureIdFromEvent, checkCapturedOrder, csvCell, customIdFor, decideAccess, entitlementStatusFor,
   normalizeEmail, parseCustomId, validInstallId, validProduct,
 } from "./rules";
 
@@ -43,6 +43,17 @@ test("capture checks owner, amount and status", () => {
 test("refund event finds capture id", () => {
   assert.equal(captureIdFromEvent({ event_type: "PAYMENT.CAPTURE.REFUNDED", resource: { links: [{ rel: "up", href: "https://x/v2/payments/captures/ABC123" }] } }), "ABC123");
   assert.equal(captureIdFromEvent({ event_type: "PAYMENT.CAPTURE.REVERSED", resource: { id: "Z9" } }), "Z9");
+  assert.equal(captureIdFromEvent({ event_type: "PAYMENT.CAPTURE.REVERSED", resource: { id: "REF1", links: [{ rel: "up", href: "https://x/v2/payments/captures/ABC123" }] } }), "ABC123");
+  assert.equal(captureIdFromEvent({ event_type: "PAYMENT.CAPTURE.REVERSED", resource: { id: "Z9", links: [{ rel: "up", href: "https://x/v2/checkout/orders/O1" }] } }), "Z9");
+  assert.equal(captureIdFromEvent({ event_type: "PAYMENT.CAPTURE.REFUNDED", resource: { id: "REF1" } }), null);
+});
+test("a payment that was given back never unlocks again", () => {
+  assert.equal(canStillUnlock(undefined), true);
+  assert.equal(canStillUnlock("CREATED"), true);
+  assert.equal(canStillUnlock("PENDING"), true);
+  assert.equal(canStillUnlock("COMPLETED"), false);
+  assert.equal(canStillUnlock("REFUNDED"), false);
+  assert.equal(canStillUnlock("REVERSED"), false);
 });
 test("inputs are cleaned", () => {
   assert.equal(normalizeEmail(" A@B.it "), "a@b.it");

@@ -106,6 +106,17 @@ class PremiumGateTest {
     }
 
     @Test
+    fun `install id survives a reinstall and differs between phones`() {
+        val id = PremiumPolicy.newInstallId("a1b2c3d4e5f60718")
+        assertEquals(id, PremiumPolicy.newInstallId("a1b2c3d4e5f60718"))
+        assertFalse(id == PremiumPolicy.newInstallId("a1b2c3d4e5f60719"))
+        assertFalse(PremiumPolicy.newInstallId(null) == PremiumPolicy.newInstallId(null))
+        // The shape the server accepts (rules.ts INSTALL_ID).
+        val shape = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+        assertTrue(shape.matches(id) && shape.matches(PremiumPolicy.newInstallId(" ")))
+    }
+
+    @Test
     fun `PayPal return link carries only a well formed order`() {
         assertEquals(PaypalReturnLink.Parsed("5O190127TN364715T", true), PaypalReturnLink.parse("rechord://paypal?token=5O190127TN364715T&result=ok"))
         assertEquals(false, PaypalReturnLink.parse("rechord://paypal?token=5O190127TN364715T&result=cancel")?.approved)
